@@ -10,7 +10,7 @@ any number of runs from one crystal, either one after another with a merge
 after each run or all at once as a job array with one merge at the end. They
 were written for the Sooner supercomputer at the OU Supercomputing Center for
 Education and Research (OSCER), and they are meant for crystallographers who
-collect many runs from one crystal and want to process them away from the
+collect many runs from one crystal and need to process them away from the
 beamline.
 
 ## Features
@@ -335,7 +335,7 @@ You can log out while the jobs run. The merged data are written to
 `runs1to8`. Each array task writes `parallelNruns_xtal_<jobid>_<run>.out`,
 and the merge job writes `parallelNruns_xtal_merge_<jobid>.out`.
 
-Each task asks for a whole node by default. On a busy cluster, limit the
+Each task asks for a whole node. On a busy cluster, limit the
 number of tasks that run at once so that the array does not wait for many
 free nodes.
 
