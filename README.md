@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.2.0&color=brightcolor)
+![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.3.1&color=brightcolor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Bash](https://img.shields.io/badge/Bash-4.0+-4EAA25.svg)](https://www.gnu.org/software/bash/)
 
@@ -19,6 +19,8 @@ processing that are not available at SSRL.
   cumulative series of merged data sets (`cumulativeNruns.sh`).
 - Process N runs in parallel as a SLURM job array and merge once when every
   run has finished (`parallelNruns.sh`).
+- Merge after every Y runs with `MERGE_EVERY=Y`, with the merges themselves
+  running in parallel.
 - Screen the runs before every merge and leave out a run that failed to
   index, integrate, or scale.
 - Leave out a run whose space group differs from that of the other runs.
@@ -115,11 +117,13 @@ MAXPAR=4 TIME=02:00:00 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90
 | `MEM`             | Memory per autoxds task                        | `28G`                                      |
 | `TIME`            | Time limit per autoxds task                    | `04:00:00`                                 |
 | `MAXPAR`          | Most tasks to run at once, where 0 means all   | `0`                                        |
-| `MERGE_PARTITION` | Partition for the merge job                    | value of `PARTITION`                       |
-| `MERGE_CPUS`      | Cores for the merge job                        | `4`                                        |
-| `MERGE_MEM`       | Memory for the merge job                       | `8G`                                       |
-| `MERGE_TIME`      | Time limit for the merge job                   | `04:00:00`                                 |
-| `MERGEDIR`        | Name of the merge directory                    | `runs1to<nruns>`                           |
+| `MERGE_PARTITION` | Partition for the merge jobs                   | value of `PARTITION`                       |
+| `MERGE_CPUS`      | Cores per merge job                            | `4`                                        |
+| `MERGE_MEM`       | Memory per merge job                           | `8G`                                       |
+| `MERGE_TIME`      | Time limit per merge job                       | `24:00:00`                                 |
+| `MERGE_EVERY`     | Merge after every Y runs, where 0 means only the final merge | `0`                          |
+| `MERGE_MAXPAR`    | Most merges to run at once, where 0 means all  | `0`                                        |
+| `MERGEDIR`        | Name of the final merge directory              | `runs1to<nruns>`                           |
 | `FRIEDEL`         | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                       |
 | `NIMAGES`         | Value passed to `autoxds` with `-end` (see the note below) | `1800`                         |
 | `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
@@ -293,7 +297,8 @@ grep -A 30 "Summary data for" /path/to/xtal/one*/merge_aimless.log
 ```
 
 The serial job can take many hours, because each run waits for the one
-before it and each merge is larger than the last. If the job reaches its time
+before it and each merge is larger than the last. Section 5 describes a
+faster way to get the same series with `parallelNruns.sh`. If the job reaches its time
 limit, restart it at the first unfinished run.
 
 ```bash
@@ -308,7 +313,8 @@ The job log is `cumulativeNruns_<jobid>.out`, and the error log is
 Use `parallelNruns.sh` when you need only the final merged data set. This is
 the faster route. The script submits a job array with one task per run, so
 the runs are processed at the same time on separate nodes. It also submits a
-merge job that SLURM holds until every task of the array has ended.
+merge job that SLURM holds until every task of the array has ended. Section 5
+shows how to get a series of merges from the same script.
 
 ![Flowchart of parallelNruns.sh](img/parallelNruns_flowchart.png)
 
@@ -326,14 +332,16 @@ The script prints the two job numbers and returns at once.
 
 ```text
 Submitted autoxds job array 36610001 (tasks 1-8) to 32gb_20core
-Submitted multiscale job 36610002, held until array 36610001 has finished
-Merged output will be in /path/to/xtal/runs1to8
+Submitted multiscale job array 36610002, held until array 36610001 has finished
+Merges after runs: 8
+FRIEDEL=true
+Final merged output will be in /path/to/xtal/runs1to8
 Check progress with: squeue --me
 ```
 
 You can log out while the jobs run. The merged data are written to
 `runs1to8`. Each array task writes `parallelNruns_xtal_<jobid>_<run>.out`,
-and the merge job writes `parallelNruns_xtal_merge_<jobid>.out`.
+and the merge job writes `parallelNruns_xtal_merge_<jobid>_<last run>.out`.
 
 Each task asks for a whole node. On a busy cluster, limit the
 number of tasks that run at once so that the array does not wait for many
@@ -343,7 +351,86 @@ free nodes.
 MAXPAR=4 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
 ```
 
-### 5. Read the screening report
+### 5. Merge after every Y runs with parallelNruns.sh
+
+You can have the merge series and the speed of the job array together. Set
+`MERGE_EVERY=Y` to merge runs 1 to Y, runs 1 to 2Y, and so on, up to the
+final merge of all N runs.
+
+![Flowchart of parallelNruns.sh with MERGE_EVERY](img/parallelNruns_mergeEvery_flowchart.png)
+
+The first pair of bars encloses the runs, as before. The second pair encloses
+the merges. Each merge is a separate task that screens its own runs and then
+calls `multiscale`, so the merges also run at the same time.
+
+Merge after every fourth run of 32 runs.
+
+```bash
+MERGE_EVERY=4 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 32
+```
+
+The script reports the merge points.
+
+```text
+Merges after runs: 4 8 12 16 20 24 28 32
+```
+
+| Merge directory | Runs merged |
+|:----------------|:------------|
+| `runs1to4`      | 1 to 4      |
+| `runs1to8`      | 1 to 8      |
+| `runs1to12`     | 1 to 12     |
+| `runs1to32`     | 1 to 32     |
+
+The final merge of all N runs is always included, even when N is not a
+multiple of Y. With `MERGE_EVERY=1` you get the same series as
+`cumulativeNruns.sh`, with one merge after each run from run 2 onward.
+
+The serial script repeats the work of every earlier merge before it starts
+the next one. Here the merges do not wait for one another. The whole series
+takes about as long as the largest merge, provided that enough nodes are
+free. Set `MERGE_MAXPAR` to limit the number of merges that run at once.
+
+#### How long the merges take
+
+The time for one merge grows as the square of the number of runs in it. The
+table shows the times from one crystal with 10 runs of 1800 images, measured
+on a beamline server. Each run took about 3 minutes in `autoxds`, whatever
+its position in the series.
+
+| Runs merged | Merge time (minutes) |
+|:------------|:---------------------|
+| 2           | 2                    |
+| 4           | 8                    |
+| 6           | 16                   |
+| 8           | 30                   |
+| 10          | 52                   |
+
+These times follow 0.52 k^2 minutes for a merge of k runs. The total for a
+serial series is the sum of all of the merges, so it grows as the cube of the
+number of runs. The estimates below extend the fit to more runs. They are
+extrapolations for that crystal and that server, so treat them as a guide.
+
+| Runs | Final merge alone | Whole serial series | Parallel series with `MERGE_EVERY=1` |
+|:-----|:------------------|:--------------------|:-------------------------------------|
+| 10   | 52 minutes        | 3.1 hours           | about 1 hour                         |
+| 15   | about 2 hours     | about 11 hours      | about 2 hours                        |
+| 32   | about 9 hours     | about 4 days        | about 9 hours                        |
+
+Three practical points follow.
+
+- The merges dominate the total time, and `autoxds` does not.
+- The default time limit of a merge job is 24 hours for this reason. Lower
+  `MERGE_TIME` for a small set if you want the job to start sooner in a busy
+  queue.
+- For a serial job with many runs, set `--time` well above the estimate, and
+  remember that `START` lets you resume.
+
+The directory names differ between the two scripts. `cumulativeNruns.sh`
+writes `one2`, `one23`, and so on, and `parallelNruns.sh` writes `runs1to2`,
+`runs1to3`, and so on.
+
+### 6. Read the screening report
 
 Both scripts screen the runs before every merge. A run is left out in two
 cases.
@@ -374,7 +461,7 @@ The merge is still written when runs are omitted, but the job ends with a
 failed status so that `sacct` draws your attention to it. Look in
 `xtal_3_xds/IDXREF.LP` to learn why run 3 failed to index.
 
-### 6. Troubleshoot
+### 7. Troubleshoot
 
 | Symptom                                               | Cause and remedy                                                                              |
 |:------------------------------------------------------|:----------------------------------------------------------------------------------------------|
@@ -406,7 +493,7 @@ The last line reports the totals, and the exit status is 0 only when every
 test passes.
 
 ```text
-50 passed, 0 failed
+65 passed, 0 failed
 ```
 
 The tests cover these behaviors.
@@ -419,6 +506,7 @@ The tests cover these behaviors.
 | Screening           | Omission of failed runs and of runs with a deviant space group, and the tie rule   |
 | `FRIEDEL` setting   | The default, the value `false` in both scripts, and the rejection of other values  |
 | Job submission      | The array specification, the `MAXPAR` limit, and the dependency of the merge job   |
+| `MERGE_EVERY` setting | The merge points, the final merge, the directory names, and the rejection of bad values |
 | Exit codes          | Status 0 for success, 1 for a problem during processing, 2 for a usage error       |
 
 The tests do not process real images. Before you trust a new installation,
@@ -441,6 +529,7 @@ cd img
 python oneRun_flowchart.py -f png --dpi 100
 python cumulativeNruns_flowchart.py -f png --dpi 100
 python parallelNruns_flowchart.py -f png --dpi 100
+python parallelNruns_flowchart.py --merge-every -f png --dpi 100
 ```
 
 Each flowchart script also accepts `-f pdf` for a vector copy and
@@ -473,6 +562,8 @@ file for details.
 |:---------|:--------------------------------------------------------------|:-------------------|
 | 0.1.0   | Initiate project. Added badges, funding, and this update table. | 2026 December 03 |
 | 0.2.0   | Added the FRIEDEL setting to both scripts. Renamed the serial script to cumulativeNruns.sh. Added LICENSE and CONTRIBUTING.md. | 2026 December 03 |
+| 0.3.0   | Added the MERGE_EVERY setting to parallelNruns.sh for a merge after every Y runs. | 2026 December 03 |
+| 0.3.1   | Raised the default MERGE_TIME to 24 hours. Documented the growth of the merge time with the number of runs. | 2026 December 03 |
 
 ## Sources of funding
 

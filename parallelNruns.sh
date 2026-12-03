@@ -8,9 +8,12 @@
 # process or that has a deviant space group is left out of the merge.
 #
 # Run this script directly on a login node. Do not submit it with sbatch.
-# The script submits two jobs itself:
-#   1. a job array with one task per run (autoxds), and
-#   2. a merge job (multiscale) that SLURM holds until the whole array is done.
+# The script submits two job arrays itself:
+#   1. an array with one task per run (autoxds), and
+#   2. an array with one task per merge (multiscale), which SLURM holds until
+#      the whole first array is done.
+# By default there is one merge, of all of the runs. Set MERGE_EVERY=Y to
+# also merge runs 1 to Y, 1 to 2Y, and so on. These merges run in parallel.
 #
 # Usage:
 #   ./parallelNruns.sh stemFileName highres symm cell imagedir nruns
@@ -25,8 +28,14 @@
 #   TIME       time limit per autoxds task          (default 04:00:00)
 #   MAXPAR     most tasks to run at once, 0 = all   (default 0)
 #   MERGE_PARTITION, MERGE_CPUS, MERGE_MEM, MERGE_TIME
-#              the same for the merge job           (PARTITION, 4, 8G, 04:00:00)
-#   MERGEDIR   name of the merge directory          (default runs1to<nruns>)
+#              the same for the merge job           (PARTITION, 4, 8G, 24:00:00)
+#              The time for one merge grows as the square of the number
+#              of runs, so large merges need the long time limit.
+#   MERGE_EVERY  merge after every Y runs, 0 = only the
+#              final merge of all runs              (default 0)
+#   MERGE_MAXPAR most merges to run at once, 0 = all (default 0)
+#   MERGEDIR   name of the final merge directory    (default runs1to<nruns>)
+#              Earlier merges are named runs1to<K>.
 #   NIMAGES    images per run                       (default 1800)
 #   FRIEDEL    true merges the Bijvoet pairs, false keeps
 #              them separate for anomalous data     (default true)
@@ -219,6 +228,26 @@ case "$mode" in
         ;;
     esac
 
+    merge_every="${MERGE_EVERY:-0}"
+    case "$merge_every" in
+      ''|*[!0-9]*)
+        echo "$0: MERGE_EVERY must be 0 or a positive integer, got '$merge_every'" 1>&2
+        exit 2
+        ;;
+    esac
+
+    # Merge points: the number of the last run in each merge. A merge needs
+    # at least two runs, and the final merge of all runs is always included.
+    merge_points=""
+    if [ "$merge_every" -gt 0 ]; then
+      for ((k = merge_every; k < nruns; k += merge_every)); do
+        if [ "$k" -ge 2 ]; then
+          merge_points="${merge_points}${k},"
+        fi
+      done
+    fi
+    merge_points="${merge_points}${nruns}"
+
     partition="${PARTITION:-32gb_20core}"
     cpus="${CPUS:-20}"
     mem="${MEM:-28G}"
@@ -227,7 +256,8 @@ case "$mode" in
     merge_partition="${MERGE_PARTITION:-$partition}"
     merge_cpus="${MERGE_CPUS:-4}"
     merge_mem="${MERGE_MEM:-8G}"
-    merge_time="${MERGE_TIME:-04:00:00}"
+    merge_time="${MERGE_TIME:-24:00:00}"
+    merge_maxpar="${MERGE_MAXPAR:-0}"
 
     array_spec="1-${nruns}"
     if [ "$maxpar" != "0" ]; then
@@ -259,21 +289,28 @@ case "$mode" in
     array_id="${array_id%%;*}"
     echo "Submitted autoxds job array $array_id (tasks $array_spec) to $partition"
 
-    # Job 2: the merge. afterany makes SLURM hold it until every array task
-    # has ended, so the merge still runs if one of the runs fails.
+    # Job 2: the merges, one array task per merge point. The task number is
+    # the last run in that merge. afterany makes SLURM hold the merges until
+    # every autoxds task has ended, so they still run if one of the runs fails.
+    merge_spec="$merge_points"
+    if [ "$merge_maxpar" != "0" ]; then
+      merge_spec="${merge_spec}%${merge_maxpar}"
+    fi
     export PNR_MODE=merge
     merge_id=$(sbatch --parsable --export=ALL \
       --job-name="pNr_${stem}_merge" \
       --partition="$merge_partition" --nodes=1 --ntasks=1 \
       --cpus-per-task="$merge_cpus" --mem="$merge_mem" --time="$merge_time" \
+      --array="$merge_spec" \
       --dependency="afterany:${array_id}" \
-      --output="parallelNruns_${stem}_merge_%j.out" \
-      --error="parallelNruns_${stem}_merge_%j.err" \
-      "$self") || { echo "$0: submission of the merge job failed" 1>&2; exit 1; }
+      --output="parallelNruns_${stem}_merge_%A_%a.out" \
+      --error="parallelNruns_${stem}_merge_%A_%a.err" \
+      "$self") || { echo "$0: submission of the merge jobs failed" 1>&2; exit 1; }
     merge_id="${merge_id%%;*}"
-    echo "Submitted multiscale job $merge_id, held until array $array_id has finished"
+    echo "Submitted multiscale job array $merge_id, held until array $array_id has finished"
+    echo "Merges after runs: ${merge_points//,/ }"
     echo "FRIEDEL=$friedel"
-    echo "Merged output will be in $imagedir/$PNR_MERGEDIR"
+    echo "Final merged output will be in $imagedir/$PNR_MERGEDIR"
     echo "Check progress with: squeue --me"
     ;;
 
@@ -309,15 +346,22 @@ case "$mode" in
     ;;
 
   # ------------------------------------------------------------------
-  # Merge mode: runs once, after every array task has ended.
+  # Merge mode: one task per merge point, after every autoxds task has ended.
+  # The task number is the last run to include in this merge.
   # ------------------------------------------------------------------
   merge)
     setup_programs
     cd "$PNR_IMAGEDIR" || exit 1
-    echo "Merge of $PNR_NRUNS runs on $(hostname), started $(date)"
+    last="${SLURM_ARRAY_TASK_ID:-$PNR_NRUNS}"
+    if [ "$last" -eq "$PNR_NRUNS" ]; then
+      mergedir="$PNR_MERGEDIR"
+    else
+      mergedir="runs1to${last}"
+    fi
+    echo "Merge of runs 1 to $last into $mergedir on $(hostname), started $(date)"
 
     FRIEDEL="${PNR_FRIEDEL:-true}"
-    merge_accepted "$PNR_STEM" "$PNR_SYMM" "$PNR_NRUNS" "$PNR_IMAGEDIR" "$PNR_MERGEDIR"
+    merge_accepted "$PNR_STEM" "$PNR_SYMM" "$last" "$PNR_IMAGEDIR" "$mergedir"
     status=$?
     echo "Merge finished $(date)"
     if [ -n "$omitted" ]; then

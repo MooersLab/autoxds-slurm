@@ -103,13 +103,14 @@ The script has three modes and calls itself through `sbatch`. The variable
 
 | Mode     | Where it runs       | What it does                                                         |
 |:---------|:--------------------|:---------------------------------------------------------------------|
-| `submit` | Login node          | Checks the arguments and submits the job array and the merge job.    |
+| `submit` | Login node          | Checks the arguments and submits the autoxds array and the merge array. |
 | `array`  | One node per run    | Runs `autoxds` on the run whose number is `SLURM_ARRAY_TASK_ID`.     |
-| `merge`  | One node            | Screens the runs and merges the accepted runs with `multiscale`.     |
+| `merge`  | One node per merge  | Screens runs 1 to K and merges the accepted runs with `multiscale`.  |
 
-The merge job is submitted with `--dependency=afterany:<array job>`. SLURM
-holds it until every task of the array has ended. The dependency is
-`afterany` and not `afterok`, so the merge still runs when a run fails.
+The merge array is submitted with `--dependency=afterany:<autoxds array>`.
+SLURM holds it until every task of the autoxds array has ended. The
+dependency is `afterany` and not `afterok`, so the merges still run when a
+run fails.
 
 The settings travel to the jobs as environment variables that begin with
 `PNR_`. They are not passed as arguments, because the job launcher on Sooner
@@ -129,12 +130,47 @@ Place these before the command.
 | `MERGE_PARTITION` | Partition for the merge job                    | value of `PARTITION`                       |
 | `MERGE_CPUS`      | Cores for the merge job                        | `4`                                        |
 | `MERGE_MEM`       | Memory for the merge job                       | `8G`                                       |
-| `MERGE_TIME`      | Time limit for the merge job                   | `04:00:00`                                 |
-| `MERGEDIR`        | Name of the merge directory                    | `runs1to<nruns>`                           |
+| `MERGE_TIME`      | Time limit for the merge job                   | `24:00:00`                                 |
+| `MERGE_EVERY`     | Merge after every Y runs, where 0 means only the final merge | `0`                          |
+| `MERGE_MAXPAR`    | Most merges to run at once, where 0 means all  | `0`                                        |
+| `MERGEDIR`        | Name of the final merge directory              | `runs1to<nruns>`                           |
 | `FRIEDEL`         | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                       |
 | `NIMAGES`         | Value passed to `autoxds` with `-end` (see the limitations) | `1800`                        |
 | `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
 | `MULTISCALE`      | Path to `multiscale.sh`                        | `~/software/autoxds4sooner/multiscale.sh`  |
+
+### The MERGE_EVERY setting
+
+The merges are a second job array. Each task makes one merge, and the task
+number K is the last run in that merge. The task screens runs 1 to K and
+merges the accepted ones.
+
+| `MERGE_EVERY` | Merge points for N runs                                   |
+|:--------------|:----------------------------------------------------------|
+| `0` (default) | N only                                                    |
+| `Y`           | Y, 2Y, 3Y, and so on below N, and then N                  |
+| `1`           | 2, 3, 4, and so on up to N, because a merge needs two runs |
+
+- The final merge of all N runs is always made. It is not repeated when N is
+  a multiple of Y.
+- A value of Y larger than N gives only the final merge.
+- The final merge is written to `MERGEDIR`, which defaults to
+  `runs1to<nruns>`. Every earlier merge is written to `runs1to<K>`.
+- The merges do not depend on one another, so they run at the same time.
+  `MERGE_MAXPAR` limits how many run at once.
+- Each merge has its own reference space group, found from runs 1 to K. An
+  early merge can therefore settle on a different reference than the final
+  merge when the early runs disagree.
+- A value that is not 0 or a positive integer stops the script with exit
+  code 2 before a job is submitted.
+
+### Time limits
+
+The autoxds tasks default to 4 hours each (`TIME`), and the merge jobs
+default to 24 hours each (`MERGE_TIME`). The merge limit is longer because
+the time for one merge grows as the square of the number of runs in it. In
+one measured case a merge of 10 runs took 52 minutes, which extrapolates to
+about 9 hours for 32 runs. See the timing tables in the README.
 
 ### Log files
 
@@ -144,8 +180,8 @@ The log files are written in the directory where you ran the script.
 |:--------------------------------------------|:----------------------|
 | `parallelNruns_<stem>_<jobid>_<run>.out`    | Each array task       |
 | `parallelNruns_<stem>_<jobid>_<run>.err`    | Each array task       |
-| `parallelNruns_<stem>_merge_<jobid>.out`    | The merge job         |
-| `parallelNruns_<stem>_merge_<jobid>.err`    | The merge job         |
+| `parallelNruns_<stem>_merge_<jobid>_<K>.out` | The merge of runs 1 to K |
+| `parallelNruns_<stem>_merge_<jobid>_<K>.err` | The merge of runs 1 to K |
 
 ## The FRIEDEL setting
 
@@ -232,7 +268,7 @@ suffix `_old`.
 |:-----|:---------------------------------------------------------------------------------|
 | 0    | Success. Every run was processed and included in the merge.                      |
 | 1    | A problem during processing: a missing directory or image, a failed run, a run omitted from the merge, or a merge that was not written. |
-| 2    | A usage error: a wrong argument count, a number of runs that is not a positive integer, a `FRIEDEL` value other than `true` or `false`, or `parallelNruns.sh` submitted with `sbatch`. |
+| 2    | A usage error: a wrong argument count, a number of runs that is not a positive integer, a `FRIEDEL` value other than `true` or `false`, a `MERGE_EVERY` value that is not an integer, or `parallelNruns.sh` submitted with `sbatch`. |
 
 ## Limitations
 

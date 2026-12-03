@@ -107,6 +107,7 @@ fresh_data() {
   done
   : > "$CALL_LOG"
   unset FAIL_RUNS ODD_RUNS PNR_MODE SLURM_JOB_ID SLURM_ARRAY_TASK_ID MAXPAR FRIEDEL PNR_FRIEDEL
+  unset MERGE_EVERY MERGE_MAXPAR MERGEDIR MERGE_TIME
 }
 
 # run_it COMMAND...: run a command, keep its output and exit status.
@@ -244,6 +245,8 @@ check "submission exits with status 0" status_is 0
 check "two jobs are submitted" log_count_is "^SBATCH" 2
 check "the array has one task per run" log_has "mode=array .*--array=1-5 "
 check "the merge job waits for the array" log_has "mode=merge .*--dependency=afterany:4242 "
+check "the merge job has a 24 hour time limit by default" log_has "mode=merge .*--time=24:00:00 "
+check "the autoxds tasks keep a 4 hour time limit by default" log_has "mode=array .*--time=04:00:00 "
 check "the cell travels in the environment" log_has "cell=114.10 114.10 114.10 90.00 90.00 90.00 "
 
 fresh_data 5
@@ -304,6 +307,61 @@ export PNR_MODE=merge
 run_it bash "$PARALLEL"
 check "an array task passes -friedel false to autoxds" log_count_is "^AUTOXDS .* -friedel false$" 3
 check "the merge job passes -friedel false to multiscale" log_has "^MULTISCALE .* -friedel false -data"
+
+fresh_data 5
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 5
+check "by default there is one merge, of all runs" log_has "mode=merge .*--array=5 "
+
+fresh_data 5
+export MERGE_TIME=02:00:00
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 5
+check "MERGE_TIME sets the time limit of the merge job" log_has "mode=merge .*--time=02:00:00 "
+unset MERGE_TIME
+
+fresh_data 5
+export MERGE_EVERY=2
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 5
+check "MERGE_EVERY=2 merges after runs 2, 4, and the last run" log_has "mode=merge .*--array=2,4,5 "
+check "the merge points are reported" out_has "Merges after runs: 2 4 5"
+
+fresh_data 8
+export MERGE_EVERY=4
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 8
+check "the final merge is not repeated when N is a multiple of Y" log_has "mode=merge .*--array=4,8 "
+
+fresh_data 4
+export MERGE_EVERY=1
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 4
+check "MERGE_EVERY=1 starts at run 2" log_has "mode=merge .*--array=2,3,4 "
+
+fresh_data 5
+export MERGE_EVERY=9
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 5
+check "MERGE_EVERY larger than N gives only the final merge" log_has "mode=merge .*--array=5 "
+
+fresh_data 6
+export MERGE_EVERY=2 MERGE_MAXPAR=1
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 6
+check "MERGE_MAXPAR limits the merges that run at once" log_has "mode=merge .*--array=2,4,6%1 "
+
+fresh_data 5
+export MERGE_EVERY=two
+run_it bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 5
+check "rejects a MERGE_EVERY value that is not an integer" status_is 2
+check "no job is submitted after a bad MERGE_EVERY value" log_lacks "^SBATCH"
+
+fresh_data 5
+set_pnr 5
+for task in 1 2 3 4 5; do
+  PNR_MODE=array SLURM_ARRAY_TASK_ID=$task bash "$PARALLEL" > /dev/null 2>&1
+done
+export PNR_MODE=merge SLURM_ARRAY_TASK_ID=2
+run_it bash "$PARALLEL"
+check "a merge task for run 2 merges only runs 1 and 2" log_has "-mergedir runs1to2 -friedel true -data xtal_1_xds -data xtal_2_xds$"
+check "an early merge writes to its own directory" test -s "$work/data/runs1to2/merge_aimless.mtz"
+export SLURM_ARRAY_TASK_ID=5 PNR_MERGEDIR=final
+run_it bash "$PARALLEL"
+check "the final merge uses the name in MERGEDIR" log_has "-mergedir final -friedel true -data xtal_1_xds .* -data xtal_5_xds$"
 
 fresh_data 3
 set_pnr 3
