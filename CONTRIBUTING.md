@@ -91,7 +91,7 @@ Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`.
 - Run the linter before submitting:
 
   ```bash
-  shellcheck cumulativeNruns.sh parallelNruns.sh tests/run_tests.sh
+  shellcheck cumulativeNruns.sh parallelNruns.sh oneRunDminFind.sh examples/*.sh tests/run_tests.sh
   ```
 
 ## Code of conduct

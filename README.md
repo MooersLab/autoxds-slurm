@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.3.1&color=brightcolor)
+![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.4.0&color=brightcolor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Bash](https://img.shields.io/badge/Bash-4.0+-4EAA25.svg)](https://www.gnu.org/software/bash/)
 
@@ -15,6 +15,11 @@ processing that are not available at SSRL.
 
 ## Features
 
+- Process one run from the command line, for native data, for SAD data, and
+  for SAD data followed by structure solution with SHELX (`examples`).
+- Find the high-resolution limit of a run with a job array that tests a
+  series of limits and tabulates the outer-shell statistics
+  (`oneRunDminFind.sh`).
 - Process N runs in series and merge after each added run, which gives a
   cumulative series of merged data sets (`cumulativeNruns.sh`).
 - Process N runs in parallel as a SLURM job array and merge once when every
@@ -31,17 +36,24 @@ processing that are not available at SSRL.
 - Resume a serial job from any run after a time limit.
 - Set the partition, cores, memory, and time limit from the command line
   without editing a script.
+- Load XDS as an environment module, with the version set by `XDS_MODULE`.
 - Test the logic of the scripts on a laptop without SLURM, XDS, or CCP4.
 
 ## Prerequisites
 
 - Bash 4.0 or later.
 - A SLURM cluster (`sbatch`, `squeue`, `sacct`, and `seff`).
-- [XDS](https://xds.mr.mpg.de/) (`xds_par` and `xscale_par`).
+- [XDS](https://xds.mr.mpg.de/) (`xds_par` and `xscale_par`). On Sooner the
+  scripts load it with `module load XDS/20260616`.
 - [CCP4](https://www.ccp4.ac.uk/) (`pointless`, `aimless`, `truncate`, and
   `mtzdmp`).
 - The bash ports of the SSRL scripts `autoxds.sh` and `multiscale.sh`. The
   scripts expect them in `~/software/autoxds4sooner`.
+- SHELXC, SHELXD, and SHELXE, and the SSRL script `solve_structure_lite`.
+  These are needed only for the structure-solution examples.
+- Optionally, the bash functions in
+  [aimless-summary-table-extraction](https://github.com/MooersLab/aimless-summary-table-extraction)
+  for examining the results of resolution tests.
 - Diffraction images named `<stem>_<run>_<image number>.cbf`, for example
   `xtal_1_00001.cbf` for the first image of run 1.
 - Python 3 with the `graphviz` package and the Graphviz program `dot`. These
@@ -54,7 +66,7 @@ Clone the repository on the cluster and make the scripts executable.
 ```bash
 git clone https://github.com/MooersLab/autoxds-slurm.git
 cd autoxds-slurm
-chmod +x cumulativeNruns.sh parallelNruns.sh
+chmod +x cumulativeNruns.sh parallelNruns.sh oneRunDminFind.sh
 ```
 
 Add the directory to your `PATH` if you want to run the scripts from the
@@ -99,6 +111,32 @@ Run the parallel script directly on a login node. It submits its own jobs.
 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
 ```
 
+The single-run scripts in `examples` take the same arguments, with the run
+number in place of the number of runs.
+
+```bash
+sbatch examples/oneRunCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1
+```
+
+`oneRunDminFind.sh` searches for the high-resolution limit of one run. Run it
+directly on a login node.
+
+```bash
+./oneRunDminFind.sh xtal 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1 2.00 1.50 5
+```
+
+| Script                                | Purpose                                              | How to start it |
+|:--------------------------------------|:-----------------------------------------------------|:----------------|
+| `examples/oneRun.sh`                  | One run of native data, settings edited in the file  | `sbatch`        |
+| `examples/oneRunSAD.sh`               | One run of SAD data, settings edited in the file     | `sbatch`        |
+| `examples/oneRunSAD2structure.sh`     | One run of SAD data and structure solution, settings edited in the file | `sbatch` |
+| `examples/oneRunCL.sh`                | One run of native data, settings on the command line | `sbatch`        |
+| `examples/oneRunSADCL.sh`             | One run of SAD data, settings on the command line    | `sbatch`        |
+| `examples/oneRunSAD2structureCL.sh`   | One run of SAD data and structure solution, settings on the command line | `sbatch` |
+| `oneRunDminFind.sh`                   | Search for the high-resolution limit of one run      | Run directly    |
+| `cumulativeNruns.sh`                  | N runs in series with a merge after each run         | `sbatch`        |
+| `parallelNruns.sh`                    | N runs in parallel with one merge or a merge series  | Run directly    |
+
 The [tutorial](#tutorial) explains when to use each script.
 
 ## Configuration
@@ -126,6 +164,7 @@ MAXPAR=4 TIME=02:00:00 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90
 | `MERGEDIR`        | Name of the final merge directory              | `runs1to<nruns>`                           |
 | `FRIEDEL`         | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                       |
 | `NIMAGES`         | Value passed to `autoxds` with `-end` (see the note below) | `1800`                         |
+| `XDS_MODULE`      | Module that supplies XDS                       | `XDS/20260616`                             |
 | `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
 | `MULTISCALE`      | Path to `multiscale.sh`                        | `~/software/autoxds4sooner/multiscale.sh`  |
 
@@ -137,8 +176,8 @@ sbatch --partition=mooerslab --cpus-per-task=24 --mem=30G --time=3-00:00:00 \
   cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
 ```
 
-It also reads `START`, `FRIEDEL`, `NIMAGES`, `AUTOXDS`, and `MULTISCALE` from
-the environment. Pass them with `--export`.
+It also reads `START`, `FRIEDEL`, `NIMAGES`, `XDS_MODULE`, `AUTOXDS`, and
+`MULTISCALE` from the environment. Pass them with `--export`.
 
 ```bash
 sbatch --export=ALL,START=5 cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
@@ -147,6 +186,26 @@ sbatch --export=ALL,START=5 cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.
 Both scripts pass the value of `NIMAGES` to `autoxds` with `-end`. The
 current `autoxds` has no `-end` option and ignores it, so every image of each
 run is processed whatever the value of `NIMAGES`.
+
+### The XDS module
+
+Every script loads XDS with `module load XDS/20260616` before it calls
+`autoxds`. Set `XDS_MODULE` to load another version.
+
+```bash
+XDS_MODULE=XDS/20270101 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
+```
+
+```bash
+sbatch --export=ALL,XDS_MODULE=XDS/20270101 cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
+```
+
+Set `XDS_MODULE` to an empty string to skip the module and take XDS from
+your `PATH`. A job stops with an error when the module cannot be loaded. List
+the installed versions with `module avail XDS`. CCP4 is not loaded as a
+module. The scripts add the directory in `CCP4_BIN` to the `PATH`.
+
+### Memory requests
 
 Request less memory than the node holds. A node with 32 GB of RAM offers
 about 31 GB to jobs, so a request for `32G` is rejected and a request for
@@ -174,32 +233,56 @@ The flowcharts use these symbols.
 ### 1. Process one run
 
 Start with one run to confirm that the cell, the space group, and the
-resolution limit are sensible. One run needs no script from this repository.
-A short SLURM job file calls `autoxds` directly.
+resolution limit are sensible. The scripts in `examples` each call `autoxds`
+once on one run.
 
 ![Flowchart for one run](img/oneRun_flowchart.png)
 
-Copy `examples/oneRun.sbatch`, edit the image directory and the first image
-name, and submit it.
+Each example comes in two forms. In the plain form you edit the settings at
+the top of the file. In the form whose name ends in `CL`, you give the
+settings on the command line.
+
+To use the plain form, copy `examples/oneRun.sh`, edit the settings, and
+submit it.
 
 ```bash
-cp examples/oneRun.sbatch .
-sbatch oneRun.sbatch
+cp examples/oneRun.sh .
+sbatch oneRun.sh
 ```
 
-The job file ends with this call.
+The settings are at the top of the file.
+
+```bash
+STEM=xtal                                      # image file name before the run number
+RUN=1                                          # run number
+HIGHRES=1.50                                   # high-resolution limit in Angstroms
+SYMM=198                                       # space group number
+CELL="114.10 114.10 114.10 90.00 90.00 90.00"  # unit cell
+IMAGEDIR=/path/to/xtal                         # directory that holds the images
+LAST=""                                        # last image to process, or empty for all
+```
+
+The command-line form needs no editing. Its arguments are in the same order
+as those of the multi-run scripts, with the run number last.
+
+```bash
+sbatch examples/oneRunCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1
+```
+
+Both forms load XDS with `module load XDS/20260616` and then make this call.
 
 ```bash
 "$AUTOXDS" xtal_1_00001.cbf -highres 1.50 -symm 198 \
   -cell 114.10 114.10 114.10 90.00 90.00 90.00 -friedel true
 ```
 
-The cell is not in quotation marks here because `autoxds` reads the six
-numbers as six separate words. The option `-friedel true` states that
-Friedel's law holds, so the Bijvoet pairs are merged.
+The option `-friedel true` states that Friedel's law holds, so the Bijvoet
+pairs are merged. By default `autoxds` processes every image of the run. Set
+`LAST` to stop at an earlier image.
 
-By default `autoxds` processes every image of the run. Add `-last N` to stop
-at image N.
+```bash
+sbatch --export=ALL,LAST=900 examples/oneRunCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1
+```
 
 Follow the job and then inspect the result.
 
@@ -213,7 +296,8 @@ The output directory `xtal_1_xds` holds the XDS log files, the unmerged
 reflections in `xtal_1_xds.mtz`, and the scaled data in `xtal_1_aimless.mtz`
 with the statistics in `xtal_1_aimless.log`. The `seff` command reports the
 peak memory and the elapsed time. Use these two numbers to set the memory and
-time requests for the multi-run jobs.
+time requests for the multi-run jobs. The job ends with a failed status when
+indexing, integration, or scaling fails.
 
 ### 2. Process one run of SAD data
 
@@ -223,11 +307,15 @@ away, so the pairs must be kept separate. The only change from the first
 example is `-friedel false`.
 
 ```bash
-cp examples/oneRunSAD.sbatch .
-sbatch oneRunSAD.sbatch
+cp examples/oneRunSAD.sh .
+sbatch oneRunSAD.sh
 ```
 
-The job file ends with this call.
+```bash
+sbatch examples/oneRunSADCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1
+```
+
+Both forms make this call.
 
 ```bash
 "$AUTOXDS" xtal_1_00001.cbf -highres 1.50 -symm 198 \
@@ -257,7 +345,117 @@ Each job prints the value of `FRIEDEL` near the top of its log, so you can
 confirm how a data set was processed. The value is not case sensitive, and
 any value other than `true` or `false` stops the script with a usage error.
 
-### 3. Merge after each run with cumulativeNruns.sh
+### 3. Go from SAD data to a structure
+
+`examples/oneRunSAD2structure.sh` processes one run of SAD data and then
+tries to solve the structure. It works in two steps.
+
+1. `autoxds` processes the run with `-friedel false`.
+2. The SSRL script `solve_structure_lite` runs SHELXC, SHELXD, and SHELXE on
+   the result. SHELXD looks for the anomalous scatterers, and SHELXE traces a
+   polyalanine model in both hands.
+
+The second step needs three more settings.
+
+| Setting    | Meaning                                    | Example |
+|:-----------|:-------------------------------------------|:--------|
+| `anomatom` | Symbol of the anomalous scatterer          | `Se`    |
+| `natom`    | Number of anomalous scatterers to find     | `8`     |
+| `ntry`     | Number of SHELXD tries (optional)          | `50`    |
+
+In the plain form, edit `ANOMATOM`, `NATOM`, and `NTRY` with the other
+settings at the top of the file.
+
+```bash
+cp examples/oneRunSAD2structure.sh .
+sbatch oneRunSAD2structure.sh
+```
+
+In the command-line form, they follow the run number. The number of tries is
+optional and defaults to 50.
+
+```bash
+sbatch examples/oneRunSAD2structureCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1 Se 8
+```
+
+The results of the second step are written into `xtal_1_xds`.
+
+| File                                         | Content                              |
+|:---------------------------------------------|:-------------------------------------|
+| `xtal_1_fa.pdb`                              | Heavy atom sites from SHELXD         |
+| `xtal_1.pdb` and `xtal_1_i.pdb`              | Traced models for the two hands      |
+| `xtal_1_shelxe.log` and `xtal_1_shelxe_i.log` | SHELXE logs for the two hands       |
+| `xtal_1_shelxc.log` and `xtal_1_shelxd.log`  | SHELXC and SHELXD logs               |
+
+The job log reports the pseudo-free CC of each hand. The hand with the
+clearly higher value is the correct one. The job ends with a failed status
+when `autoxds` fails or when SHELXD writes no sites, and the structure
+solution is skipped when the first step fails.
+
+The SHELX programs must be on your `PATH`. If they are elsewhere, name their
+directory in `SHELX_BIN`.
+
+```bash
+sbatch --export=ALL,SHELX_BIN=/path/to/shelx examples/oneRunSAD2structureCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1 Se 8
+```
+
+Structure solution takes much longer than data processing. Raise `--time` on
+the `sbatch` command line if the job reaches its limit of 4 hours.
+
+### 4. Find the high-resolution limit
+
+The first three examples used a limit of 1.50 A without asking whether it is
+right. Find the limit by processing one run with several limits and comparing
+the outer shells. `oneRunDminFind.sh` does this as a job array.
+
+![Flowchart of oneRunDminFind.sh](img/oneRunDminFind_flowchart.png)
+
+Give the script the two ends of the search and either the number of
+increments or the size of each increment in Angstroms. A whole number is a
+count, and a number with a decimal point is a size. These two commands both
+test 2.00, 1.90, 1.80, 1.70, 1.60, and 1.50 A.
+
+```bash
+./oneRunDminFind.sh xtal 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1 2.00 1.50 5
+```
+
+```bash
+./oneRunDminFind.sh xtal 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1 2.00 1.50 0.10
+```
+
+Run the script on a login node. It submits one `autoxds` task per limit and
+a summary job that waits for all of them. The results go to
+`xtal_1_dminFind` in the image directory, and the summary job writes one
+line per test to `dminFind_summary.txt`.
+
+```text
+Dmin(A)   Status      Rmeas   I/sd(I)   CC(1/2)  Compl(%)      Mult  AimlessEst
+2.00      ok          0.412       5.8     0.932      99.8       6.5       2.00A
+1.80      ok          0.790       2.8     0.791      99.7       6.5       1.80A
+1.60      ok          1.920       0.9     0.341      98.9       6.4       1.60A
+1.50      ok          3.310       0.4     0.118      97.2       6.3       1.57A
+
+Suggested limit: 1.60 A. This is the highest resolution tested
+whose outer shell has a CC(1/2) of at least 0.30.
+```
+
+The numbers in this table are invented to show the layout. The suggestion
+uses CC(1/2) alone, so read the other columns before you accept it.
+
+You can also search by hand, one limit at a time, with
+`examples/oneRunCL.sh` and the `summary-rename-dir` function from
+[aimless-summary-table-extraction](https://github.com/MooersLab/aimless-summary-table-extraction).
+
+```bash
+cd /path/to/xtal
+sbatch --wait ~/autoxds-slurm/examples/oneRunCL.sh xtal 1.80 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1
+summary-rename-dir xtal 1 1.80A
+```
+
+[docs/resolution-limit.md](docs/resolution-limit.md) covers both methods in
+full, with the guides for judging the outer shell.
+
+### 5. Merge after each run with cumulativeNruns.sh
 
 Use `cumulativeNruns.sh` when you want to know how the merged data improve
 as runs are added. This is useful for finding the point at which radiation
@@ -297,7 +495,7 @@ grep -A 30 "Summary data for" /path/to/xtal/one*/merge_aimless.log
 ```
 
 The serial job can take many hours, because each run waits for the one
-before it and each merge is larger than the last. Section 5 describes a
+before it and each merge is larger than the last. Section 7 describes a
 faster way to get the same series with `parallelNruns.sh`. If the job reaches its time
 limit, restart it at the first unfinished run.
 
@@ -308,12 +506,12 @@ sbatch --export=ALL,START=5 cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.
 The job log is `cumulativeNruns_<jobid>.out`, and the error log is
 `cumulativeNruns_<jobid>.err`.
 
-### 4. Process all runs at once with parallelNruns.sh
+### 6. Process all runs at once with parallelNruns.sh
 
 Use `parallelNruns.sh` when you need only the final merged data set. This is
 the faster route. The script submits a job array with one task per run, so
 the runs are processed at the same time on separate nodes. It also submits a
-merge job that SLURM holds until every task of the array has ended. Section 5
+merge job that SLURM holds until every task of the array has ended. Section 7
 shows how to get a series of merges from the same script.
 
 ![Flowchart of parallelNruns.sh](img/parallelNruns_flowchart.png)
@@ -351,7 +549,7 @@ free nodes.
 MAXPAR=4 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
 ```
 
-### 5. Merge after every Y runs with parallelNruns.sh
+### 7. Merge after every Y runs with parallelNruns.sh
 
 You can have the merge series and the speed of the job array together. Set
 `MERGE_EVERY=Y` to merge runs 1 to Y, runs 1 to 2Y, and so on, up to the
@@ -430,7 +628,7 @@ The directory names differ between the two scripts. `cumulativeNruns.sh`
 writes `one2`, `one23`, and so on, and `parallelNruns.sh` writes `runs1to2`,
 `runs1to3`, and so on.
 
-### 6. Read the screening report
+### 8. Read the screening report
 
 Both scripts screen the runs before every merge. A run is left out in two
 cases.
@@ -461,7 +659,7 @@ The merge is still written when runs are omitted, but the job ends with a
 failed status so that `sacct` draws your attention to it. Look in
 `xtal_3_xds/IDXREF.LP` to learn why run 3 failed to index.
 
-### 7. Troubleshoot
+### 9. Troubleshoot
 
 | Symptom                                               | Cause and remedy                                                                              |
 |:------------------------------------------------------|:----------------------------------------------------------------------------------------------|
@@ -470,14 +668,18 @@ failed status so that `sacct` draws your attention to it. Look in
 | `first image ... not found`                           | The image names do not match `<stem>_<run>_00001.cbf`, or `imagedir` is wrong.                |
 | The job does not appear in the queue                  | Run `sacct -u $USER -X --starttime today` to see whether it ran and ended at once.            |
 | `fewer than two accepted runs`                        | Most runs failed. Process one run by itself and read its log files.                           |
+| `module load XDS/20260616 failed`                     | The module is not installed under that name. Run `module avail XDS` and set `XDS_MODULE`.    |
+| `the module command was not found`                    | The job could not find the module system. Put XDS on your `PATH` and set `XDS_MODULE=""`.   |
+| `cannot find shelxc shelxd shelxe`                    | Put the SHELX programs on your `PATH` or set `SHELX_BIN` to their directory.                 |
 | `FRIEDEL must be true or false`                       | The `FRIEDEL` setting has another value. Set it to `true` or `false`.                         |
 | `run this script directly ... not with sbatch`        | `parallelNruns.sh` was submitted with `sbatch`. Run it on a login node.                       |
 
 ## Tests
 
-The test suite checks the logic of both scripts without SLURM, XDS, or CCP4.
-Small stand-in programs replace `sbatch`, `autoxds`, `multiscale`, and
-`mtzdmp`, so the tests run in a few seconds on a laptop or a login node.
+The test suite checks the logic of every script without SLURM, XDS, CCP4, or
+SHELX. Small stand-in programs replace `sbatch`, `module`, `autoxds`,
+`multiscale`, `mtzdmp`, `solve_structure_lite`, and the SHELX programs, so
+the tests run in a few seconds on a laptop or a login node.
 
 ```bash
 bash tests/run_tests.sh
@@ -493,7 +695,7 @@ The last line reports the totals, and the exit status is 0 only when every
 test passes.
 
 ```text
-65 passed, 0 failed
+142 passed, 0 failed
 ```
 
 The tests cover these behaviors.
@@ -507,18 +709,26 @@ The tests cover these behaviors.
 | `FRIEDEL` setting   | The default, the value `false` in both scripts, and the rejection of other values  |
 | Job submission      | The array specification, the `MAXPAR` limit, and the dependency of the merge job   |
 | `MERGE_EVERY` setting | The merge points, the final merge, the directory names, and the rejection of bad values |
+| XDS module          | The default module, another version, an empty value, and a module that fails to load |
+| Single-run scripts  | Syntax of all six, the `autoxds` call, `LAST`, `-friedel false` for SAD, and the bad-argument checks |
+| Structure solution  | The call to `solve_structure_lite`, the optional number of tries, and the skip when `autoxds` fails |
+| Resolution search   | The lists of limits for a count and for a size, the directory and file names, the table, and the suggested limit |
 | Exit codes          | Status 0 for success, 1 for a problem during processing, 2 for a usage error       |
 
-The tests do not process real images. Before you trust a new installation,
+The table parsing in `oneRunDminFind.sh` was checked against the summary
+table of a real AIMLESS log. The tests do not process real images. Before you trust a new installation,
 process one run as in the first tutorial example and compare the statistics
 with those from the beamline.
 
 ## Documentation
 
 - This README holds the installation steps and the tutorial.
-- [docs/reference.md](docs/reference.md) is the reference for both scripts.
-  It lists every argument, environment variable, output file, and exit code,
-  and it states the screening rules in full.
+- [docs/reference.md](docs/reference.md) is the reference for all of the
+  scripts. It lists every argument, environment variable, output file, and
+  exit code, and it states the screening rules in full.
+- [docs/resolution-limit.md](docs/resolution-limit.md) shows how to find the
+  high-resolution limit, first by iterating with `oneRunCL.sh` and
+  `summary-rename-dir`, and then with `oneRunDminFind.sh`.
 - The comment block at the top of each script summarizes its usage.
 - The flowcharts are drawn by the Python scripts in `img`. Redraw them after
   a change with the following commands.
@@ -527,6 +737,7 @@ with those from the beamline.
 pip install graphviz
 cd img
 python oneRun_flowchart.py -f png --dpi 100
+python oneRunDminFind_flowchart.py -f png --dpi 100
 python cumulativeNruns_flowchart.py -f png --dpi 100
 python parallelNruns_flowchart.py -f png --dpi 100
 python parallelNruns_flowchart.py --merge-every -f png --dpi 100
@@ -564,6 +775,7 @@ file for details.
 | 0.2.0   | Added the FRIEDEL setting to both scripts. Renamed the serial script to cumulativeNruns.sh. Added LICENSE and CONTRIBUTING.md. | 2026 December 03 |
 | 0.3.0   | Added the MERGE_EVERY setting to parallelNruns.sh for a merge after every Y runs. | 2026 December 03 |
 | 0.3.1   | Raised the default MERGE_TIME to 24 hours. Documented the growth of the merge time with the number of runs. | 2026 December 03 |
+| 0.4.0   | XDS is loaded with module load XDS/20260616. Added oneRunDminFind.sh, the structure-solution example, the command-line variants of the single-run examples, and docs/resolution-limit.md. Renamed the example job files from .sbatch to .sh. | 2026 December 03 |
 
 ## Sources of funding
 

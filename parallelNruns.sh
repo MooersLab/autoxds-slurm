@@ -39,6 +39,8 @@
 #   NIMAGES    images per run                       (default 1800)
 #   FRIEDEL    true merges the Bijvoet pairs, false keeps
 #              them separate for anomalous data     (default true)
+#   XDS_MODULE module that supplies XDS            (default XDS/20260616)
+#              Set it to an empty string to use XDS from your PATH.
 #   AUTOXDS, MULTISCALE
 #              paths to the two programs            (~/software/autoxds4sooner)
 # Example:
@@ -51,10 +53,55 @@ usage() {
   echo "Example: parallelNruns.sh 3829 0.70 94 '36.26 36.26 74.41 90.00 90.00 90.00' /ourdisk/hpc/bmooers/bmooers/dont_archive/3829 15"
 }
 
+# ---------------------------------------------------------------------------
+# Software environment
+#
+# XDS is installed in a common area on Sooner and is loaded as a module.
+# Set XDS_MODULE to load another version, or set it to an empty string to
+# skip the module and take XDS from your PATH. CCP4 is added to the PATH.
+# ---------------------------------------------------------------------------
+XDS_MODULE="${XDS_MODULE-XDS/20260616}"
+CCP4_BIN="${CCP4_BIN:-/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin}"
+
+load_software() {
+  local f nounset=0
+  case "$-" in
+    *u*) nounset=1 ;;
+  esac
+  # The module system reads variables that may be unset.
+  set +u
+  if [ -n "$XDS_MODULE" ]; then
+    # A batch job does not always inherit the module command, so look for it.
+    if ! command -v module > /dev/null 2>&1; then
+      for f in /etc/profile.d/lmod.sh /etc/profile.d/modules.sh /usr/share/lmod/lmod/init/bash; do
+        if [ -r "$f" ]; then
+          # shellcheck disable=SC1090
+          source "$f"
+          break
+        fi
+      done
+    fi
+    if command -v module > /dev/null 2>&1; then
+      if ! module load "$XDS_MODULE"; then
+        echo "ERROR: module load $XDS_MODULE failed. List the versions with: module avail XDS" 1>&2
+        exit 1
+      fi
+      echo "Loaded module $XDS_MODULE"
+    else
+      echo "WARNING: the module command was not found, so $XDS_MODULE was not loaded. XDS must be on your PATH." 1>&2
+    fi
+  fi
+  if [ "$nounset" -eq 1 ]; then
+    set -u
+  fi
+  export CCP4_BIN
+  export PATH="$CCP4_BIN:$PATH"
+}
+
 setup_programs() {
   AUTOXDS="${AUTOXDS:-$HOME/software/autoxds4sooner/autoxds.sh}"
   MULTISCALE="${MULTISCALE:-$HOME/software/autoxds4sooner/multiscale.sh}"
-  export PATH="$HOME/software/XDS-gfortran_Linux_x86_64:/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin:$PATH"
+  load_software
 }
 
 # ---------------------------------------------------------------------------

@@ -24,6 +24,9 @@
 # FRIEDEL to false (the default is true):
 #   sbatch --export=ALL,FRIEDEL=false cumulativeNruns.sh xtal 1.50 198 '...' /path/to/xtal 8
 #
+# XDS is loaded with "module load XDS/20260616". Set XDS_MODULE to load
+# another version, or to an empty string to use XDS from your PATH.
+#
 # To resume after a time limit, set START to the first unfinished run:
 #   sbatch --export=ALL,START=19 cumulativeNruns.sh 3174p 0.815 97 '...' /scratch/$USER/3174p 32
 
@@ -91,7 +94,52 @@ NIMAGES="${NIMAGES:-1800}"
 
 AUTOXDS="${AUTOXDS:-$HOME/software/autoxds4sooner/autoxds.sh}"
 MULTISCALE="${MULTISCALE:-$HOME/software/autoxds4sooner/multiscale.sh}"
-export PATH="$HOME/software/XDS-gfortran_Linux_x86_64:/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin:$PATH"
+# ---------------------------------------------------------------------------
+# Software environment
+#
+# XDS is installed in a common area on Sooner and is loaded as a module.
+# Set XDS_MODULE to load another version, or set it to an empty string to
+# skip the module and take XDS from your PATH. CCP4 is added to the PATH.
+# ---------------------------------------------------------------------------
+XDS_MODULE="${XDS_MODULE-XDS/20260616}"
+CCP4_BIN="${CCP4_BIN:-/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin}"
+
+load_software() {
+  local f nounset=0
+  case "$-" in
+    *u*) nounset=1 ;;
+  esac
+  # The module system reads variables that may be unset.
+  set +u
+  if [ -n "$XDS_MODULE" ]; then
+    # A batch job does not always inherit the module command, so look for it.
+    if ! command -v module > /dev/null 2>&1; then
+      for f in /etc/profile.d/lmod.sh /etc/profile.d/modules.sh /usr/share/lmod/lmod/init/bash; do
+        if [ -r "$f" ]; then
+          # shellcheck disable=SC1090
+          source "$f"
+          break
+        fi
+      done
+    fi
+    if command -v module > /dev/null 2>&1; then
+      if ! module load "$XDS_MODULE"; then
+        echo "ERROR: module load $XDS_MODULE failed. List the versions with: module avail XDS" 1>&2
+        exit 1
+      fi
+      echo "Loaded module $XDS_MODULE"
+    else
+      echo "WARNING: the module command was not found, so $XDS_MODULE was not loaded. XDS must be on your PATH." 1>&2
+    fi
+  fi
+  if [ "$nounset" -eq 1 ]; then
+    set -u
+  fi
+  export CCP4_BIN
+  export PATH="$CCP4_BIN:$PATH"
+}
+
+load_software
 
 # Merge directory names follow the original vale32.sh:
 #   runs 2 to 17   -> one2, one23, ..., one234567891011121314151617

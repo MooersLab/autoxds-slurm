@@ -1,9 +1,18 @@
 # Reference for autoxds-slurm
 
-This page documents the two scripts in full. See the
-[README](../README.md) for the installation steps and the tutorial.
+This page documents the scripts in full. See the [README](../README.md) for
+the installation steps and the tutorial, and see
+[resolution-limit.md](resolution-limit.md) for a guide to finding the
+high-resolution limit.
 
-## Arguments shared by both scripts
+| Script                              | Section                                             |
+|:------------------------------------|:----------------------------------------------------|
+| `cumulativeNruns.sh`                | [cumulativeNruns.sh](#cumulativenrunssh)            |
+| `parallelNruns.sh`                  | [parallelNruns.sh](#parallelnrunssh)                |
+| `oneRunDminFind.sh`                 | [oneRunDminFind.sh](#onerundminfindsh)              |
+| The six scripts in `examples`       | [Single-run scripts](#single-run-scripts-in-examples) |
+
+## Arguments shared by the multi-run scripts
 
 ```text
 stem  highres  symm  cell  imagedir  nruns
@@ -62,6 +71,7 @@ Pass these with `sbatch --export=ALL,NAME=value`.
 | `START`      | First run to process, for resuming a job      | `1`                                        |
 | `FRIEDEL`    | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                      |
 | `NIMAGES`    | Value passed to `autoxds` with `-end` (see the limitations) | `1800`                       |
+| `XDS_MODULE` | Module that supplies XDS                      | `XDS/20260616`                             |
 | `AUTOXDS`    | Path to `autoxds.sh`                          | `~/software/autoxds4sooner/autoxds.sh`     |
 | `MULTISCALE` | Path to `multiscale.sh`                       | `~/software/autoxds4sooner/multiscale.sh`  |
 
@@ -136,6 +146,7 @@ Place these before the command.
 | `MERGEDIR`        | Name of the final merge directory              | `runs1to<nruns>`                           |
 | `FRIEDEL`         | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                       |
 | `NIMAGES`         | Value passed to `autoxds` with `-end` (see the limitations) | `1800`                        |
+| `XDS_MODULE`      | Module that supplies XDS                       | `XDS/20260616`                             |
 | `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
 | `MULTISCALE`      | Path to `multiscale.sh`                        | `~/software/autoxds4sooner/multiscale.sh`  |
 
@@ -183,10 +194,264 @@ The log files are written in the directory where you ran the script.
 | `parallelNruns_<stem>_merge_<jobid>_<K>.out` | The merge of runs 1 to K |
 | `parallelNruns_<stem>_merge_<jobid>_<K>.err` | The merge of runs 1 to K |
 
+## oneRunDminFind.sh
+
+### Synopsis
+
+```bash
+./oneRunDminFind.sh stem symm cell imagedir run dmin_start dmin_end increments
+```
+
+Run it on a login node. The script refuses to run inside a SLURM job.
+
+| Position | Name         | Description                                                             |
+|:---------|:-------------|:------------------------------------------------------------------------|
+| 1        | `stem`       | Image file name before the run number.                                  |
+| 2        | `symm`       | Space group number.                                                     |
+| 3        | `cell`       | Six cell parameters in one pair of quotation marks.                     |
+| 4        | `imagedir`   | Directory that holds the images.                                        |
+| 5        | `run`        | Run number, a positive integer.                                         |
+| 6        | `dmin_start` | First high-resolution limit to test, in Angstroms.                      |
+| 7        | `dmin_end`   | Last high-resolution limit to test, in Angstroms.                       |
+| 8        | `increments` | A whole number is the number of increments. A number with a decimal point is the size of each increment in Angstroms. |
+
+### The list of limits
+
+| `dmin_start` | `dmin_end` | `increments` | Limits tested                          |
+|:-------------|:-----------|:-------------|:---------------------------------------|
+| `2.00`       | `1.50`     | `5`          | 2.00 1.90 1.80 1.70 1.60 1.50          |
+| `2.00`       | `1.50`     | `0.10`       | 2.00 1.90 1.80 1.70 1.60 1.50          |
+| `2.00`       | `1.45`     | `0.25`       | 2.00 1.75 1.50 1.45                    |
+| `1.50`       | `2.00`     | `0.25`       | 1.50 1.75 2.00                         |
+| `2.0`        | `1.5`      | `4`          | 2.000 1.875 1.750 1.625 1.500          |
+
+- A count of N increments gives N + 1 tests, because both ends are tested.
+- With a size, the end limit is added when the steps do not land on it.
+- The search can run in either direction.
+- The limits are written with two decimals. More decimals are used when two
+  cannot represent the values, or when an argument has more than two.
+- More than 200 tests are refused.
+
+### Behavior
+
+The script has three modes and calls itself through `sbatch`. The variable
+`DMF_MODE` selects the mode. You never set it yourself.
+
+| Mode      | Where it runs      | What it does                                                          |
+|:----------|:-------------------|:----------------------------------------------------------------------|
+| `submit`  | Login node         | Checks the arguments, builds the list of limits, and submits the two jobs. |
+| `array`   | One node per limit | Runs `autoxds` on the run with one limit.                             |
+| `summary` | One node           | Writes the table and the suggested limit.                             |
+
+Each array task follows these steps.
+
+1. It creates the directory `work_<limit>A` in the output directory and
+   fills it with links to the images of the run.
+2. It runs `autoxds` there, which writes `<stem>_<run>_xds`.
+3. It moves that directory to `<stem>_<run>_<limit>A_xds`. An earlier
+   directory of that name is kept once with the suffix `_old`.
+4. It removes the working directory and its links.
+5. It copies the summary table from the AIMLESS log to
+   `<stem>aimlessRun<run>_<limit>A_Summary.txt`.
+
+The summary job is submitted with `--dependency=afterany:<array job>`, so
+the table is written even when a test fails.
+
+### Output
+
+All output is written to `<imagedir>/<stem>_<run>_dminFind`, or to the
+directory named in `OUTDIR`.
+
+| File or directory                              | Content                                         |
+|:-----------------------------------------------|:------------------------------------------------|
+| `<stem>_<run>_<limit>A_xds`                    | `autoxds` output for one test                   |
+| `<stem>aimlessRun<run>_<limit>A_Summary.txt`   | AIMLESS summary table for one test              |
+| `dminFind_summary.txt`                         | One line per test and the suggested limit       |
+
+The directory and file names match those written by `summary-rename-dir`
+with the label `<limit>A`.
+
+The columns of `dminFind_summary.txt` are as follows.
+
+| Column       | Source in the AIMLESS summary table                               |
+|:-------------|:------------------------------------------------------------------|
+| `Dmin(A)`    | The limit that was tested                                         |
+| `Status`     | `ok`, or `failed` when the test has no summary table              |
+| `Rmeas`      | `Rmeas (all I+ & I-)`, outer shell                                |
+| `I/sd(I)`    | `Mean((I)/sd(I))`, outer shell                                    |
+| `CC(1/2)`    | `Mn(I) half-set correlation CC(1/2)`, outer shell                 |
+| `Compl(%)`   | `Completeness`, outer shell                                       |
+| `Mult`       | `Multiplicity`, all data                                          |
+| `AimlessEst` | The first limit under `Estimates of resolution limits: overall`   |
+
+A value is `NA` when its line is missing from the table.
+
+### The suggested limit
+
+The suggestion is the highest resolution tested whose outer shell has a
+CC(1/2) of at least `CC_MIN`. It uses no other statistic. The script adds a
+note when the suggestion is the highest resolution in the search, because
+the true limit may then lie beyond it. It reports that no test passed when
+every outer shell is below the threshold.
+
+### Environment variables
+
+| Variable     | Description                                              | Default                                |
+|:-------------|:---------------------------------------------------------|:---------------------------------------|
+| `PARTITION`  | Partition for the tests                                  | `32gb_20core`                          |
+| `CPUS`       | Cores per test                                           | `20`                                   |
+| `MEM`        | Memory per test                                          | `28G`                                  |
+| `TIME`       | Time limit per test                                      | `04:00:00`                             |
+| `MAXPAR`     | Most tests to run at once, where 0 means all             | `0`                                    |
+| `FRIEDEL`    | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                             |
+| `LAST`       | Last image to process                                    | all images                             |
+| `CC_MIN`     | Lowest acceptable CC(1/2) in the outer shell             | `0.30`                                 |
+| `OUTDIR`     | Name of the output directory                             | `<stem>_<run>_dminFind`                |
+| `XDS_MODULE` | Module that supplies XDS                                 | `XDS/20260616`                         |
+| `AUTOXDS`    | Path to `autoxds.sh`                                     | `~/software/autoxds4sooner/autoxds.sh` |
+
+### Log files
+
+| File                                               | Written by       |
+|:---------------------------------------------------|:-----------------|
+| `oneRunDminFind_<stem>_<run>_<jobid>_<task>.out`   | Each test        |
+| `oneRunDminFind_<stem>_<run>_summary_<jobid>.out`  | The summary job  |
+
+The task number is the position of the limit in the list, starting at 1.
+
+## Single-run scripts in examples
+
+Each of the three examples comes in two forms. The plain form reads its
+settings from variables at the top of the file. The form whose name ends in
+`CL` reads them from the command line. All six are submitted with `sbatch`.
+
+| Script                      | Bijvoet pairs | Structure solution | Settings     |
+|:----------------------------|:--------------|:-------------------|:-------------|
+| `oneRun.sh`                 | Merged        | No                 | In the file  |
+| `oneRunSAD.sh`              | Separate      | No                 | In the file  |
+| `oneRunSAD2structure.sh`    | Separate      | Yes                | In the file  |
+| `oneRunCL.sh`               | Merged        | No                 | Command line |
+| `oneRunSADCL.sh`            | Separate      | No                 | Command line |
+| `oneRunSAD2structureCL.sh`  | Separate      | Yes                | Command line |
+
+### Synopsis
+
+```bash
+sbatch oneRunCL.sh stem highres symm cell imagedir run
+sbatch oneRunSADCL.sh stem highres symm cell imagedir run
+sbatch oneRunSAD2structureCL.sh stem highres symm cell imagedir run anomatom natom [ntry]
+```
+
+The first six arguments are those of the multi-run scripts, with the run
+number in place of the number of runs.
+
+| Name       | Description                                                  |
+|:-----------|:-------------------------------------------------------------|
+| `run`      | Run number, a positive integer.                              |
+| `anomatom` | Symbol of the anomalous scatterer, for example `Se` or `S`.  |
+| `natom`    | Number of anomalous scatterers to find, a positive integer.  |
+| `ntry`     | Number of SHELXD tries. Optional, with a default of 50.      |
+
+The plain forms hold the same values in the variables `STEM`, `RUN`,
+`HIGHRES`, `SYMM`, `CELL`, `IMAGEDIR`, `LAST`, `ANOMATOM`, `NATOM`, and
+`NTRY`.
+
+### The argument count
+
+Like `cumulativeNruns.sh`, the command-line forms accept the cell as one
+quoted argument or as six separate words, because the job launcher on Sooner
+splits the quoted cell.
+
+| Script                      | Cell quoted | Cell split into six words |
+|:----------------------------|:------------|:--------------------------|
+| `oneRunCL.sh`               | 6           | 11                        |
+| `oneRunSADCL.sh`            | 6           | 11                        |
+| `oneRunSAD2structureCL.sh`  | 8 or 9      | 13 or 14                  |
+
+### Behavior
+
+1. The script loads the XDS module and changes to `imagedir`.
+2. It runs `autoxds` on `<stem>_<run>_00001.cbf` with `-friedel true` or
+   `-friedel false`.
+3. It exits with status 1 when `<stem>_<run>_xds/<stem>_<run>_xds.mtz` is
+   missing, because `autoxds` itself reports success after a failure.
+
+The two structure-solution scripts continue with these steps.
+
+4. They check that `solve_structure_lite`, `shelxc`, `shelxd`, and `shelxe`
+   can be found.
+5. They run `solve_structure_lite` on `<stem>_<run>_xds/<stem>_<run>_truncate.mtz`
+   with the options `-anomatom`, `-natom`, and `-ntry`. The cell and the
+   space group are read from the MTZ file.
+6. They exit with status 1 when SHELXD writes no `<stem>_<run>_fa.pdb`.
+
+`autoxds` has its own option `-sad`, which calls `solve_structure_lite` with
+its defaults of sulfur and 8 sites. These scripts call `solve_structure_lite`
+directly so that you can set the scatterer and the number of sites.
+
+### Environment variables
+
+Pass these with `sbatch --export=ALL,NAME=value`.
+
+| Variable     | Description                                    | Default                                                       |
+|:-------------|:-----------------------------------------------|:--------------------------------------------------------------|
+| `LAST`       | Last image to process, passed as `-last`       | all images                                                    |
+| `XDS_MODULE` | Module that supplies XDS                       | `XDS/20260616`                                                |
+| `AUTOXDS`    | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`                        |
+| `SOLVE`      | Path to `solve_structure_lite`                 | `~/software/autoxds4sooner/autoxdsfiles/solve_structure_lite` |
+| `SHELX_BIN`  | Directory that holds the SHELX programs        | not set, so the `PATH` is searched                            |
+| `CCP4_BIN`   | Directory that holds the CCP4 programs         | `/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin`             |
+
+### SLURM settings
+
+Each script requests 20 cores, 28 GB, and 4 hours in the `32gb_20core`
+partition. Override any of these on the `sbatch` command line. The log files
+are named after the script, for example `oneRunCL_<jobid>.out`.
+
+### Output of the structure solution
+
+These files are written into `<stem>_<run>_xds`.
+
+| File                                                    | Content                                |
+|:--------------------------------------------------------|:---------------------------------------|
+| `<stem>_<run>.sca`                                      | Intensities in Scalepack format        |
+| `<stem>_<run>_shelxc.log`                               | SHELXC log                             |
+| `<stem>_<run>_shelxd.log`                               | SHELXD log                             |
+| `<stem>_<run>_fa.pdb`                                   | Heavy atom sites                       |
+| `<stem>_<run>_shelxe.log` and `<stem>_<run>_shelxe_i.log` | SHELXE logs for the two hands        |
+| `<stem>_<run>.pdb` and `<stem>_<run>_i.pdb`             | Traced polyalanine models              |
+
+## The XDS module
+
+Every script loads XDS before it calls `autoxds`.
+
+```bash
+module load XDS/20260616
+```
+
+| `XDS_MODULE`      | Effect                                                         |
+|:------------------|:---------------------------------------------------------------|
+| not set           | `XDS/20260616` is loaded.                                      |
+| another name      | That module is loaded.                                         |
+| empty string      | No module is loaded, and XDS is taken from your `PATH`.        |
+
+- A job stops with exit code 1 when the module fails to load.
+- When the job has not inherited the `module` command, the scripts look for
+  the setup file of the module system in the usual places.
+- When no `module` command can be found, the scripts print a warning and
+  continue, so XDS must then be on your `PATH`.
+- CCP4 is not loaded as a module. The directory in `CCP4_BIN` is added to
+  the `PATH`.
+- In `parallelNruns.sh` and `oneRunDminFind.sh`, the module is loaded inside
+  each job and not on the login node.
+
 ## The FRIEDEL setting
 
-Both scripts read the environment variable `FRIEDEL` and pass its value to
-`autoxds` and to `multiscale` with the option `-friedel`.
+`cumulativeNruns.sh` and `parallelNruns.sh` read the environment variable
+`FRIEDEL` and pass its value to `autoxds` and to `multiscale` with the option
+`-friedel`. `oneRunDminFind.sh` reads it too and passes it to `autoxds`. The
+single-run scripts in `examples` do not read it, because each one fixes the
+choice.
 
 | Value   | Meaning                                                                                  |
 |:--------|:-----------------------------------------------------------------------------------------|
@@ -266,17 +531,23 @@ suffix `_old`.
 
 | Code | Meaning                                                                          |
 |:-----|:---------------------------------------------------------------------------------|
-| 0    | Success. Every run was processed and included in the merge.                      |
-| 1    | A problem during processing: a missing directory or image, a failed run, a run omitted from the merge, or a merge that was not written. |
-| 2    | A usage error: a wrong argument count, a number of runs that is not a positive integer, a `FRIEDEL` value other than `true` or `false`, a `MERGE_EVERY` value that is not an integer, or `parallelNruns.sh` submitted with `sbatch`. |
+| 0    | Success. Every run was processed and included in the merge. For the single-run scripts and `oneRunDminFind.sh`, every step or test succeeded. |
+| 1    | A problem during processing: a missing directory or image, a failed run, a run omitted from the merge, a merge that was not written, a failed resolution test, a module that did not load, or a structure solution that wrote no sites. |
+| 2    | A usage error: a wrong argument count, a number of runs that is not a positive integer, a `FRIEDEL` value other than `true` or `false`, a `MERGE_EVERY` value that is not an integer, or `parallelNruns.sh` or `oneRunDminFind.sh` submitted with `sbatch`. |
 
 ## Limitations
 
-- Both scripts pass `-end NIMAGES` to `autoxds`. The current `autoxds` has
-  no `-end` option and ignores it, so every image of each run is processed
+- `cumulativeNruns.sh` and `parallelNruns.sh` pass `-end NIMAGES` to
+  `autoxds`. The current `autoxds` has no `-end` option and ignores it, so every image of each run is processed
   whatever the value of `NIMAGES`. The option that `autoxds` reads is `-last`.
+  The single-run scripts and `oneRunDminFind.sh` use `-last` through the
+  `LAST` setting.
 - The first image of each run must be named `<stem>_<run>_00001.cbf`.
-- The paths to XDS and CCP4 are set for Sooner in the scripts. Edit the
-  `export PATH` line for another cluster.
+- The module name of XDS and the path to CCP4 are set for Sooner. Set
+  `XDS_MODULE` and `CCP4_BIN` for another cluster.
+- `solve_structure_lite` sets the minimum distance between sites for sulfur
+  before it reads `-anomatom`, so the distance does not change with the
+  scatterer.
+- The suggested limit of `oneRunDminFind.sh` rests on CC(1/2) alone.
 - All tasks of the job array work in `imagedir` at the same time. Each
   `autoxds` task writes only into its own `<stem>_<run>_xds` directory.
