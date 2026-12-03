@@ -11,7 +11,7 @@ after each run or all at once as a job array with one merge at the end. They
 were written for the Sooner supercomputer at the OU Supercomputing Center for
 Education and Research (OSCER), and they are meant for crystallographers who
 collect many runs from one crystal and want to use a queue system and parallel 
-processing that are not available at SSRL. The scripts also run on the Mac with `mooerslab/autoxds4mac`. They even work with the ancient macOS version of Bash.
+processing that are not available at SSRL. The scripts also run on the Mac with [autoxds4mac](https://github.com/MooersLab/autoxds4mac). They even work with the ancient macOS version of Bash.
 
 ## Features
 
