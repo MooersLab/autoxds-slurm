@@ -10,8 +10,8 @@ any number of runs from one crystal, either one after another with a merge
 after each run or all at once as a job array with one merge at the end. They
 were written for the Sooner supercomputer at the OU Supercomputing Center for
 Education and Research (OSCER), and they are meant for crystallographers who
-collect many runs from one crystal and need to process them away from the
-beamline.
+collect many runs from one crystal and want to use a queue system and parallel 
+processing that are not available at SSRL.
 
 ## Features
 
