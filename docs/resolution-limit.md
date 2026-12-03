@@ -308,6 +308,8 @@ MAXPAR=3 CC_MIN=0.50 ./oneRunDminFind.sh xtal 198 '114.10 114.10 114.10 90.00 90
 | `CC_MIN`     | Lowest acceptable CC(1/2) in the outer shell             | `0.30`                  |
 | `OUTDIR`     | Name of the output directory                             | `<stem>_<run>_dminFind` |
 | `XDS_MODULE` | Module that supplies XDS                                 | `XDS/20260616`          |
+| `DURIN_MODULE` | Module that supplies the Durin plugin for XDS          | `durin/2026.08-GCCcore-14.3.0` |
+| `CCP4_MODULE` | Module that supplies CCP4                               | `ccp4/9.0.005`          |
 
 ### How the tests stay apart
 

@@ -72,6 +72,8 @@ Pass these with `sbatch --export=ALL,NAME=value`.
 | `FRIEDEL`    | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                      |
 | `NIMAGES`    | Value passed to `autoxds` with `-end` (see the limitations) | `1800`                       |
 | `XDS_MODULE` | Module that supplies XDS                      | `XDS/20260616`                             |
+| `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
+| `CCP4_MODULE` | Module that supplies CCP4                    | `ccp4/9.0.005`                             |
 | `AUTOXDS`    | Path to `autoxds.sh`                          | `~/software/autoxds4sooner/autoxds.sh`     |
 | `MULTISCALE` | Path to `multiscale.sh`                       | `~/software/autoxds4sooner/multiscale.sh`  |
 
@@ -147,6 +149,8 @@ Place these before the command.
 | `FRIEDEL`         | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                       |
 | `NIMAGES`         | Value passed to `autoxds` with `-end` (see the limitations) | `1800`                        |
 | `XDS_MODULE`      | Module that supplies XDS                       | `XDS/20260616`                             |
+| `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
+| `CCP4_MODULE`     | Module that supplies CCP4                      | `ccp4/9.0.005`                             |
 | `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
 | `MULTISCALE`      | Path to `multiscale.sh`                        | `~/software/autoxds4sooner/multiscale.sh`  |
 
@@ -308,6 +312,8 @@ every outer shell is below the threshold.
 | `CC_MIN`     | Lowest acceptable CC(1/2) in the outer shell             | `0.30`                                 |
 | `OUTDIR`     | Name of the output directory                             | `<stem>_<run>_dminFind`                |
 | `XDS_MODULE` | Module that supplies XDS                                 | `XDS/20260616`                         |
+| `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
+| `CCP4_MODULE` | Module that supplies CCP4                               | `ccp4/9.0.005`                         |
 | `AUTOXDS`    | Path to `autoxds.sh`                                     | `~/software/autoxds4sooner/autoxds.sh` |
 
 ### Log files
@@ -370,7 +376,8 @@ splits the quoted cell.
 
 ### Behavior
 
-1. The script loads the XDS module and changes to `imagedir`.
+1. The script loads the XDS, Durin, and CCP4 modules and changes to
+   `imagedir`.
 2. It runs `autoxds` on `<stem>_<run>_00001.cbf` with `-friedel true` or
    `-friedel false`.
 3. It exits with status 1 when `<stem>_<run>_xds/<stem>_<run>_xds.mtz` is
@@ -397,10 +404,12 @@ Pass these with `sbatch --export=ALL,NAME=value`.
 |:-------------|:-----------------------------------------------|:--------------------------------------------------------------|
 | `LAST`       | Last image to process, passed as `-last`       | all images                                                    |
 | `XDS_MODULE` | Module that supplies XDS                       | `XDS/20260616`                                                |
+| `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
+| `CCP4_MODULE` | Module that supplies CCP4 and SHELX           | `ccp4/9.0.005`                                                |
 | `AUTOXDS`    | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`                        |
 | `SOLVE`      | Path to `solve_structure_lite`                 | `~/software/autoxds4sooner/autoxdsfiles/solve_structure_lite` |
-| `SHELX_BIN`  | Directory that holds the SHELX programs        | not set, so the `PATH` is searched                            |
-| `CCP4_BIN`   | Directory that holds the CCP4 programs         | `/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin`             |
+| `SHELX_BIN`  | Directory that holds other copies of the SHELX programs | not set, so the copies in the CCP4 module are used   |
+| `CCP4_BIN`   | Directory of CCP4 programs to add to the `PATH` | not set                                                      |
 
 ### SLURM settings
 
@@ -421,29 +430,39 @@ These files are written into `<stem>_<run>_xds`.
 | `<stem>_<run>_shelxe.log` and `<stem>_<run>_shelxe_i.log` | SHELXE logs for the two hands        |
 | `<stem>_<run>.pdb` and `<stem>_<run>_i.pdb`             | Traced polyalanine models              |
 
-## The XDS module
+## The XDS, Durin, and CCP4 modules
 
-Every script loads XDS before it calls `autoxds`.
+Every script loads three modules before it calls `autoxds`.
 
 ```bash
 module load XDS/20260616
+module load durin/2026.08-GCCcore-14.3.0
+module load ccp4/9.0.005
 ```
 
-| `XDS_MODULE`      | Effect                                                         |
-|:------------------|:---------------------------------------------------------------|
-| not set           | `XDS/20260616` is loaded.                                      |
-| another name      | That module is loaded.                                         |
-| empty string      | No module is loaded, and XDS is taken from your `PATH`.        |
+Durin is the plugin that XDS depends upon to read HDF5 images. The CCP4
+module supplies POINTLESS, AIMLESS, TRUNCATE, MTZDMP, SHELXC, SHELXD, and
+SHELXE.
 
-- A job stops with exit code 1 when the module fails to load.
+| Variable        | Default                         | Effect of another value                                      |
+|:----------------|:--------------------------------|:-------------------------------------------------------------|
+| `XDS_MODULE`    | `XDS/20260616`                  | That module is loaded. An empty string loads no XDS module.  |
+| `DURIN_MODULE`  | `durin/2026.08-GCCcore-14.3.0`  | That module is loaded. An empty string loads no Durin module. |
+| `CCP4_MODULE`   | `ccp4/9.0.005`                  | That module is loaded. An empty string loads no CCP4 module. |
+| `CCP4_BIN`      | not set                         | The named directory is added to the front of the `PATH`.     |
+
+- The modules are loaded in the order XDS, Durin, and CCP4.
+- A job stops with exit code 1 when a module fails to load.
+- When a module is skipped with an empty string, its programs must be on
+  your `PATH`.
 - When the job has not inherited the `module` command, the scripts look for
   the setup file of the module system in the usual places.
-- When no `module` command can be found, the scripts print a warning and
-  continue, so XDS must then be on your `PATH`.
-- CCP4 is not loaded as a module. The directory in `CCP4_BIN` is added to
-  the `PATH`.
-- In `parallelNruns.sh` and `oneRunDminFind.sh`, the module is loaded inside
-  each job and not on the login node.
+- When no `module` command can be found, the scripts print a warning for
+  each module and continue.
+- In `parallelNruns.sh` and `oneRunDminFind.sh`, the modules are loaded
+  inside each job and not on the login node.
+- The scripts no longer add `/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin`
+  to the `PATH`. Set `CCP4_BIN` to that directory if you need it.
 
 ## The FRIEDEL setting
 
@@ -543,8 +562,10 @@ suffix `_old`.
   The single-run scripts and `oneRunDminFind.sh` use `-last` through the
   `LAST` setting.
 - The first image of each run must be named `<stem>_<run>_00001.cbf`.
-- The module name of XDS and the path to CCP4 are set for Sooner. Set
-  `XDS_MODULE` and `CCP4_BIN` for another cluster.
+- The module names of XDS, Durin, and CCP4 are set for Sooner. Set
+  `XDS_MODULE`, `DURIN_MODULE`, and `CCP4_MODULE` for another cluster.
+- The scripts load Durin, but they still expect CBF images. The first image
+  of each run must have the extension `.cbf`.
 - `solve_structure_lite` sets the minimum distance between sites for sulfur
   before it reads `-anomatom`, so the distance does not change with the
   scatterer.

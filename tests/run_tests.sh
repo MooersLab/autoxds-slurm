@@ -162,9 +162,9 @@ export CALL_LOG="$work/calls.log"
 # a function so that the scripts under test inherit it.
 module() {
   echo "MODULE $*" >> "$CALL_LOG"
-  if [ "${2:-}" == "XDS/missing" ]; then
-    return 1
-  fi
+  case "${2:-}" in
+    XDS/missing|durin/missing|ccp4/missing) return 1 ;;
+  esac
 }
 export -f module
 
@@ -182,7 +182,7 @@ fresh_data() {
   done
   : > "$CALL_LOG"
   unset FAIL_RUNS ODD_RUNS PNR_MODE SLURM_JOB_ID SLURM_ARRAY_TASK_ID MAXPAR FRIEDEL PNR_FRIEDEL
-  unset MERGE_EVERY MERGE_MAXPAR MERGEDIR MERGE_TIME XDS_MODULE LAST
+  unset MERGE_EVERY MERGE_MAXPAR MERGEDIR MERGE_TIME XDS_MODULE DURIN_MODULE CCP4_MODULE LAST
   unset FAIL_LIMITS SOLVE_FAILS DMF_MODE CC_MIN OUTDIR
 }
 
@@ -450,14 +450,17 @@ run_it bash "$PARALLEL"
 check "fewer than two accepted runs skips the merge" log_lacks "^MULTISCALE"
 
 # ---------------------------------------------------------------------------
-# The XDS module
+# The XDS, Durin, and CCP4 modules
 # ---------------------------------------------------------------------------
 echo
-echo "XDS module"
+echo "XDS, Durin, and CCP4 modules"
 
 fresh_data 2
 run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
 check "cumulativeNruns.sh loads XDS/20260616" log_has "^MODULE load XDS/20260616$"
+check "cumulativeNruns.sh loads durin/2026.08-GCCcore-14.3.0" log_has "^MODULE load durin/2026.08-GCCcore-14.3.0$"
+check "cumulativeNruns.sh loads ccp4/9.0.005" log_has "^MODULE load ccp4/9.0.005$"
+check "the modules are loaded in the order XDS, Durin, CCP4" bash -c "grep '^MODULE' '$CALL_LOG' | head -3 | tr '\n' ' ' | grep -q '^MODULE load XDS/20260616 MODULE load durin/2026.08-GCCcore-14.3.0 MODULE load ccp4/9.0.005 $'"
 
 fresh_data 2
 export XDS_MODULE=XDS/20270101
@@ -465,10 +468,51 @@ run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
 check "XDS_MODULE selects another version" log_has "^MODULE load XDS/20270101$"
 
 fresh_data 2
+export CCP4_MODULE=ccp4/9.1.000
+run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "CCP4_MODULE selects another version" log_has "^MODULE load ccp4/9.1.000$"
+check "XDS keeps its default when only CCP4_MODULE is set" log_has "^MODULE load XDS/20260616$"
+
+fresh_data 2
+export DURIN_MODULE=durin/2027.01-GCCcore-15.1.0
+run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "DURIN_MODULE selects another version" log_has "^MODULE load durin/2027.01-GCCcore-15.1.0$"
+
+fresh_data 2
+export DURIN_MODULE=""
+run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "an empty DURIN_MODULE skips the Durin module" log_lacks "^MODULE load durin"
+check "the other two modules are still loaded" log_count_is "^MODULE load" 2
+
+fresh_data 2
+export DURIN_MODULE=durin/missing
+run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "a Durin module that fails to load stops the job" status_is 1
+check "no run is processed after a failed Durin module load" log_lacks "^AUTOXDS"
+
+fresh_data 2
 export XDS_MODULE=""
 run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
-check "an empty XDS_MODULE skips the module" log_lacks "^MODULE"
-check "the run still proceeds without the module" log_count_is "^AUTOXDS" 2
+check "an empty XDS_MODULE skips the XDS module" log_lacks "^MODULE load XDS"
+check "the CCP4 module is still loaded" log_has "^MODULE load ccp4/9.0.005$"
+
+fresh_data 2
+export CCP4_MODULE=""
+run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "an empty CCP4_MODULE skips the CCP4 module" log_lacks "^MODULE load ccp4"
+check "the XDS module is still loaded" log_has "^MODULE load XDS/20260616$"
+
+fresh_data 2
+export XDS_MODULE="" DURIN_MODULE="" CCP4_MODULE=""
+run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "three empty values skip all of the modules" log_lacks "^MODULE"
+check "the runs still proceed without the modules" log_count_is "^AUTOXDS" 2
+
+fresh_data 2
+export CCP4_MODULE=ccp4/missing
+run_it bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "a CCP4 module that fails to load stops the job" status_is 1
+check "no run is processed after a failed CCP4 module load" log_lacks "^AUTOXDS"
 
 fresh_data 2
 export XDS_MODULE=XDS/missing
@@ -480,7 +524,9 @@ fresh_data 3
 set_pnr 3
 export PNR_MODE=array SLURM_ARRAY_TASK_ID=1
 run_it bash "$PARALLEL"
-check "a parallelNruns.sh array task loads the module" log_has "^MODULE load XDS/20260616$"
+check "a parallelNruns.sh array task loads the XDS module" log_has "^MODULE load XDS/20260616$"
+check "a parallelNruns.sh array task loads the Durin module" log_has "^MODULE load durin/2026.08-GCCcore-14.3.0$"
+check "a parallelNruns.sh array task loads the CCP4 module" log_has "^MODULE load ccp4/9.0.005$"
 
 fresh_data 3
 set_pnr 3
@@ -490,7 +536,7 @@ done
 : > "$CALL_LOG"
 export PNR_MODE=merge
 run_it bash "$PARALLEL"
-check "a parallelNruns.sh merge task loads the module" log_has "^MODULE load XDS/20260616$"
+check "a parallelNruns.sh merge task loads the CCP4 module" log_has "^MODULE load ccp4/9.0.005$"
 
 # ---------------------------------------------------------------------------
 # Single-run scripts in examples
@@ -501,15 +547,21 @@ echo "examples"
 for script in oneRun oneRunSAD oneRunSAD2structure oneRunCL oneRunSADCL oneRunSAD2structureCL; do
   run_it bash -n "$EXAMPLES/$script.sh"
   check "$script.sh has valid syntax" status_is 0
-  run_it grep -q 'module load "\$XDS_MODULE"' "$EXAMPLES/$script.sh"
+  run_it grep -q 'XDS_MODULE-XDS/20260616' "$EXAMPLES/$script.sh"
   check "$script.sh loads the XDS module" status_is 0
+  run_it grep -q 'DURIN_MODULE-durin/2026.08-GCCcore-14.3.0' "$EXAMPLES/$script.sh"
+  check "$script.sh loads the Durin module" status_is 0
+  run_it grep -q 'CCP4_MODULE-ccp4/9.0.005' "$EXAMPLES/$script.sh"
+  check "$script.sh loads the CCP4 module" status_is 0
 done
 
 fresh_data 2
 run_it bash "$EXAMPLES/oneRunCL.sh" xtal 1.80 198 "$CELL" "$work/data" 2
 check "oneRunCL.sh exits with status 0" status_is 0
 check "oneRunCL.sh processes the requested run" log_has "^AUTOXDS xtal_2_00001.cbf -highres 1.80 -symm 198 -cell 114.10 114.10 114.10 90.00 90.00 90.00 -friedel true$"
-check "oneRunCL.sh loads the module" log_has "^MODULE load XDS/20260616$"
+check "oneRunCL.sh loads the XDS module" log_has "^MODULE load XDS/20260616$"
+check "oneRunCL.sh loads the Durin module" log_has "^MODULE load durin/2026.08-GCCcore-14.3.0$"
+check "oneRunCL.sh loads the CCP4 module" log_has "^MODULE load ccp4/9.0.005$"
 
 fresh_data 2
 # shellcheck disable=SC2086
@@ -546,6 +598,7 @@ fresh_data 2
 run_it bash "$EXAMPLES/oneRunSAD2structureCL.sh" xtal 1.80 198 "$CELL" "$work/data" 1 Se 6
 check "oneRunSAD2structureCL.sh exits with status 0" status_is 0
 check "it runs autoxds with -friedel false" log_has "^AUTOXDS xtal_1_00001.cbf .* -friedel false$"
+check "it loads the CCP4 module, which supplies SHELX" log_has "^MODULE load ccp4/9.0.005$"
 check "it calls solve_structure_lite with the default number of tries" log_has "^SOLVE xtal_1_xds/xtal_1_truncate.mtz -anomatom Se -natom 6 -ntry 50$"
 
 fresh_data 2
@@ -656,7 +709,9 @@ export DMF_MODE=array SLURM_ARRAY_TASK_ID=3
 run_it bash "$DMINFIND"
 check "an array task exits with status 0" status_is 0
 check "task 3 tests the third limit" log_has "^AUTOXDS xtal_1_00001.cbf -highres 1.80 -symm 198 -cell 114.10 114.10 114.10 90.00 90.00 90.00 -friedel true$"
-check "an array task loads the module" log_has "^MODULE load XDS/20260616$"
+check "an array task loads the XDS module" log_has "^MODULE load XDS/20260616$"
+check "an array task loads the Durin module" log_has "^MODULE load durin/2026.08-GCCcore-14.3.0$"
+check "an array task loads the CCP4 module" log_has "^MODULE load ccp4/9.0.005$"
 check "the output directory carries the limit" test -s "$dmf/xtal_1_1.80A_xds/xtal_1_xds.mtz"
 check "the summary file carries the limit" test -s "$dmf/xtalaimlessRun1_1.80A_Summary.txt"
 check "the summary file holds only the summary table" bash -c "! grep -q 'Lines before' '$dmf/xtalaimlessRun1_1.80A_Summary.txt'"

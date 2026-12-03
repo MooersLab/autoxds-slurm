@@ -44,6 +44,8 @@
 #              suggested limit                      (default 0.30)
 #   OUTDIR     name of the output directory         (default <stem>_<run>_dminFind)
 #   XDS_MODULE module that supplies XDS             (default XDS/20260616)
+#   DURIN_MODULE module that supplies Durin         (default durin/2026.08-GCCcore-14.3.0)
+#   CCP4_MODULE module that supplies CCP4           (default ccp4/9.0.005)
 #   AUTOXDS    path to autoxds.sh                   (~/software/autoxds4sooner)
 
 set -uo pipefail
@@ -60,21 +62,27 @@ usage() {
 # ---------------------------------------------------------------------------
 # Software environment
 #
-# XDS is installed in a common area on Sooner and is loaded as a module.
-# Set XDS_MODULE to load another version, or set it to an empty string to
-# skip the module and take XDS from your PATH. CCP4 is added to the PATH.
+# XDS, Durin, and CCP4 are installed in a common area on Sooner and are
+# loaded as modules. Durin is the plugin that XDS depends upon to read HDF5
+# images. CCP4 supplies POINTLESS, AIMLESS, TRUNCATE, MTZDMP, and the SHELX
+# programs. Set XDS_MODULE, DURIN_MODULE, or CCP4_MODULE to load another
+# version, or set any of them to an empty string to skip that module and
+# take the programs from your PATH. Set CCP4_BIN to add a directory of CCP4
+# programs to the PATH.
 # ---------------------------------------------------------------------------
 XDS_MODULE="${XDS_MODULE-XDS/20260616}"
-CCP4_BIN="${CCP4_BIN:-/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin}"
+DURIN_MODULE="${DURIN_MODULE-durin/2026.08-GCCcore-14.3.0}"
+CCP4_MODULE="${CCP4_MODULE-ccp4/9.0.005}"
+CCP4_BIN="${CCP4_BIN:-}"
 
 load_software() {
-  local f nounset=0
+  local f name nounset=0
   case "$-" in
     *u*) nounset=1 ;;
   esac
   # The module system reads variables that may be unset.
   set +u
-  if [ -n "$XDS_MODULE" ]; then
+  if [ -n "$XDS_MODULE" ] || [ -n "$DURIN_MODULE" ] || [ -n "$CCP4_MODULE" ]; then
     # A batch job does not always inherit the module command, so look for it.
     if ! command -v module > /dev/null 2>&1; then
       for f in /etc/profile.d/lmod.sh /etc/profile.d/modules.sh /usr/share/lmod/lmod/init/bash; do
@@ -85,21 +93,26 @@ load_software() {
         fi
       done
     fi
-    if command -v module > /dev/null 2>&1; then
-      if ! module load "$XDS_MODULE"; then
-        echo "ERROR: module load $XDS_MODULE failed. List the versions with: module avail XDS" 1>&2
-        exit 1
+    for name in "$XDS_MODULE" "$DURIN_MODULE" "$CCP4_MODULE"; do
+      [ -n "$name" ] || continue
+      if command -v module > /dev/null 2>&1; then
+        if ! module load "$name"; then
+          echo "ERROR: module load $name failed. List the versions with: module avail ${name%%/*}" 1>&2
+          exit 1
+        fi
+        echo "Loaded module $name"
+      else
+        echo "WARNING: the module command was not found, so $name was not loaded. Its programs must be on your PATH." 1>&2
       fi
-      echo "Loaded module $XDS_MODULE"
-    else
-      echo "WARNING: the module command was not found, so $XDS_MODULE was not loaded. XDS must be on your PATH." 1>&2
-    fi
+    done
   fi
   if [ "$nounset" -eq 1 ]; then
     set -u
   fi
-  export CCP4_BIN
-  export PATH="$CCP4_BIN:$PATH"
+  if [ -n "$CCP4_BIN" ]; then
+    export CCP4_BIN
+    export PATH="$CCP4_BIN:$PATH"
+  fi
 }
 
 # is_number VALUE: true for a positive decimal number such as 2, 1.50, or .5

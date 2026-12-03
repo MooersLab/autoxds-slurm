@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.4.0&color=brightcolor)
+![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.4.2&color=brightcolor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Bash](https://img.shields.io/badge/Bash-4.0+-4EAA25.svg)](https://www.gnu.org/software/bash/)
 
@@ -36,7 +36,8 @@ processing that are not available at SSRL.
 - Resume a serial job from any run after a time limit.
 - Set the partition, cores, memory, and time limit from the command line
   without editing a script.
-- Load XDS as an environment module, with the version set by `XDS_MODULE`.
+- Load XDS, Durin, and CCP4 as environment modules, with the versions set by
+  `XDS_MODULE`, `DURIN_MODULE`, and `CCP4_MODULE`.
 - Test the logic of the scripts on a laptop without SLURM, XDS, or CCP4.
 
 ## Prerequisites
@@ -45,12 +46,16 @@ processing that are not available at SSRL.
 - A SLURM cluster (`sbatch`, `squeue`, `sacct`, and `seff`).
 - [XDS](https://xds.mr.mpg.de/) (`xds_par` and `xscale_par`). On Sooner the
   scripts load it with `module load XDS/20260616`.
+- [Durin](https://github.com/DiamondLightSource/durin), the plugin that XDS
+  depends upon to read HDF5 images. On Sooner the scripts load it with
+  `module load durin/2026.08-GCCcore-14.3.0`.
 - [CCP4](https://www.ccp4.ac.uk/) (`pointless`, `aimless`, `truncate`, and
-  `mtzdmp`).
+  `mtzdmp`). On Sooner the scripts load it with `module load ccp4/9.0.005`.
 - The bash ports of the SSRL scripts `autoxds.sh` and `multiscale.sh`. The
   scripts expect them in `~/software/autoxds4sooner`.
-- SHELXC, SHELXD, and SHELXE, and the SSRL script `solve_structure_lite`.
-  These are needed only for the structure-solution examples.
+- SHELXC, SHELXD, and SHELXE, which come with CCP4, and the SSRL script
+  `solve_structure_lite`. These are needed only for the structure-solution
+  examples.
 - Optionally, the bash functions in
   [aimless-summary-table-extraction](https://github.com/MooersLab/aimless-summary-table-extraction)
   for examining the results of resolution tests.
@@ -165,6 +170,8 @@ MAXPAR=4 TIME=02:00:00 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90
 | `FRIEDEL`         | `true` merges the Bijvoet pairs, `false` keeps them separate | `true`                       |
 | `NIMAGES`         | Value passed to `autoxds` with `-end` (see the note below) | `1800`                         |
 | `XDS_MODULE`      | Module that supplies XDS                       | `XDS/20260616`                             |
+| `DURIN_MODULE`    | Module that supplies the Durin plugin for XDS  | `durin/2026.08-GCCcore-14.3.0`             |
+| `CCP4_MODULE`     | Module that supplies CCP4 and SHELX            | `ccp4/9.0.005`                             |
 | `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
 | `MULTISCALE`      | Path to `multiscale.sh`                        | `~/software/autoxds4sooner/multiscale.sh`  |
 
@@ -176,8 +183,8 @@ sbatch --partition=mooerslab --cpus-per-task=24 --mem=30G --time=3-00:00:00 \
   cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
 ```
 
-It also reads `START`, `FRIEDEL`, `NIMAGES`, `XDS_MODULE`, `AUTOXDS`, and
-`MULTISCALE` from the environment. Pass them with `--export`.
+It also reads `START`, `FRIEDEL`, `NIMAGES`, `XDS_MODULE`, `DURIN_MODULE`,
+`CCP4_MODULE`, `AUTOXDS`, and `MULTISCALE` from the environment. Pass them with `--export`.
 
 ```bash
 sbatch --export=ALL,START=5 cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
@@ -187,23 +194,34 @@ Both scripts pass the value of `NIMAGES` to `autoxds` with `-end`. The
 current `autoxds` has no `-end` option and ignores it, so every image of each
 run is processed whatever the value of `NIMAGES`.
 
-### The XDS module
+### The XDS, Durin, and CCP4 modules
 
-Every script loads XDS with `module load XDS/20260616` before it calls
-`autoxds`. Set `XDS_MODULE` to load another version.
+Every script loads three modules, in this order, before it calls `autoxds`.
+
+```bash
+module load XDS/20260616
+module load durin/2026.08-GCCcore-14.3.0
+module load ccp4/9.0.005
+```
+
+Durin is the plugin that XDS depends upon to read HDF5 images. The CCP4 module supplies POINTLESS, AIMLESS, TRUNCATE, and MTZDMP, and also
+the SHELX programs that the structure-solution examples use. Set
+`XDS_MODULE`, `DURIN_MODULE`, or `CCP4_MODULE` to load another version.
 
 ```bash
 XDS_MODULE=XDS/20270101 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
 ```
 
 ```bash
-sbatch --export=ALL,XDS_MODULE=XDS/20270101 cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
+sbatch --export=ALL,CCP4_MODULE=ccp4/9.1.000 cumulativeNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
 ```
 
-Set `XDS_MODULE` to an empty string to skip the module and take XDS from
-your `PATH`. A job stops with an error when the module cannot be loaded. List
-the installed versions with `module avail XDS`. CCP4 is not loaded as a
-module. The scripts add the directory in `CCP4_BIN` to the `PATH`.
+Set any of the three variables to an empty string to skip that module and
+take its programs from your `PATH`. A job stops with an error when a module
+cannot be loaded. List the installed versions with `module avail XDS`,
+`module avail durin`, and `module avail ccp4`. To use CCP4 programs from a directory that is not a
+module, name the directory in `CCP4_BIN`, and the scripts add it to the
+`PATH`.
 
 ### Memory requests
 
@@ -269,7 +287,7 @@ as those of the multi-run scripts, with the run number last.
 sbatch examples/oneRunCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1
 ```
 
-Both forms load XDS with `module load XDS/20260616` and then make this call.
+Both forms load the XDS, Durin, and CCP4 modules and then make this call.
 
 ```bash
 "$AUTOXDS" xtal_1_00001.cbf -highres 1.50 -symm 198 \
@@ -392,8 +410,8 @@ clearly higher value is the correct one. The job ends with a failed status
 when `autoxds` fails or when SHELXD writes no sites, and the structure
 solution is skipped when the first step fails.
 
-The SHELX programs must be on your `PATH`. If they are elsewhere, name their
-directory in `SHELX_BIN`.
+The SHELX programs come with the CCP4 module, so nothing more is needed on
+Sooner. To use other copies, name their directory in `SHELX_BIN`.
 
 ```bash
 sbatch --export=ALL,SHELX_BIN=/path/to/shelx examples/oneRunSAD2structureCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1 Se 8
@@ -668,9 +686,9 @@ failed status so that `sacct` draws your attention to it. Look in
 | `first image ... not found`                           | The image names do not match `<stem>_<run>_00001.cbf`, or `imagedir` is wrong.                |
 | The job does not appear in the queue                  | Run `sacct -u $USER -X --starttime today` to see whether it ran and ended at once.            |
 | `fewer than two accepted runs`                        | Most runs failed. Process one run by itself and read its log files.                           |
-| `module load XDS/20260616 failed`                     | The module is not installed under that name. Run `module avail XDS` and set `XDS_MODULE`.    |
-| `the module command was not found`                    | The job could not find the module system. Put XDS on your `PATH` and set `XDS_MODULE=""`.   |
-| `cannot find shelxc shelxd shelxe`                    | Put the SHELX programs on your `PATH` or set `SHELX_BIN` to their directory.                 |
+| `module load ... failed`                              | The module is not installed under that name. Run `module avail` with `XDS`, `durin`, or `ccp4`, and set `XDS_MODULE`, `DURIN_MODULE`, or `CCP4_MODULE`. |
+| `the module command was not found`                    | The job could not find the module system. Put XDS and CCP4 on your `PATH`, and set the three module variables to empty strings. |
+| `cannot find shelxc shelxd shelxe`                    | They come with the CCP4 module. Check `CCP4_MODULE`, or set `SHELX_BIN` to their directory.  |
 | `FRIEDEL must be true or false`                       | The `FRIEDEL` setting has another value. Set it to `true` or `false`.                         |
 | `run this script directly ... not with sbatch`        | `parallelNruns.sh` was submitted with `sbatch`. Run it on a login node.                       |
 
@@ -695,7 +713,7 @@ The last line reports the totals, and the exit status is 0 only when every
 test passes.
 
 ```text
-142 passed, 0 failed
+177 passed, 0 failed
 ```
 
 The tests cover these behaviors.
@@ -709,7 +727,7 @@ The tests cover these behaviors.
 | `FRIEDEL` setting   | The default, the value `false` in both scripts, and the rejection of other values  |
 | Job submission      | The array specification, the `MAXPAR` limit, and the dependency of the merge job   |
 | `MERGE_EVERY` setting | The merge points, the final merge, the directory names, and the rejection of bad values |
-| XDS module          | The default module, another version, an empty value, and a module that fails to load |
+| XDS, Durin, and CCP4 modules | The default modules and their order, other versions, empty values, and a module that fails to load |
 | Single-run scripts  | Syntax of all six, the `autoxds` call, `LAST`, `-friedel false` for SAD, and the bad-argument checks |
 | Structure solution  | The call to `solve_structure_lite`, the optional number of tries, and the skip when `autoxds` fails |
 | Resolution search   | The lists of limits for a count and for a size, the directory and file names, the table, and the suggested limit |
@@ -776,6 +794,8 @@ file for details.
 | 0.3.0   | Added the MERGE_EVERY setting to parallelNruns.sh for a merge after every Y runs. | 2026 December 03 |
 | 0.3.1   | Raised the default MERGE_TIME to 24 hours. Documented the growth of the merge time with the number of runs. | 2026 December 03 |
 | 0.4.0   | XDS is loaded with module load XDS/20260616. Added oneRunDminFind.sh, the structure-solution example, the command-line variants of the single-run examples, and docs/resolution-limit.md. Renamed the example job files from .sbatch to .sh. | 2026 December 03 |
+| 0.4.1   | CCP4 is loaded with module load ccp4/9.0.005, which also supplies the SHELX programs. Added CCP4_MODULE. | 2026 December 03 |
+| 0.4.2   | Durin is loaded with module load durin/2026.08-GCCcore-14.3.0. Added DURIN_MODULE. | 2026 December 03 |
 
 ## Sources of funding
 
