@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+#
+# sbatch for a computer without SLURM
+#
+# A stand-in for the SLURM command sbatch, for running the scripts of
+# autoxds-slurm on a Mac or any other single computer. It runs each job on
+# this computer at once and returns when the job has finished.
+#
+# Put the directory of this file at the front of your PATH on the Mac:
+#   export PATH="$HOME/autoxds-slurm/mac:$PATH"
+# Then use the scripts as on the cluster:
+#   ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
+#   sbatch cumulativeNruns.sh xtal 1.50 198 '114.10 ...' /path/to/xtal 8
+#
+# What it does:
+#   - Reads the #SBATCH lines of the script and the options on the command
+#     line. Options on the command line win.
+#   - Runs a job array task by task and sets SLURM_ARRAY_TASK_ID for each.
+#   - Runs several tasks at once when the cores allow it. The number at once
+#     is the number of cores divided by --cpus-per-task, and at least one.
+#     A limit after % in --array lowers it further.
+#   - Writes the output of each job to the file named by --output and
+#     --error, with %j, %A, %a, and %x filled in.
+#   - Passes the variables in --export=ALL,NAME=value to the job.
+#   - Honors --dependency by its nature: a job that was submitted earlier has
+#     already finished when the next one is submitted.
+#
+# What it does not do:
+#   - It has no queue. squeue, scancel, sacct, and seff do not exist.
+#   - It ignores --partition, --mem, --time, --nodes, and --ntasks.
+#   - It does not limit memory. Lower the number of tasks at once yourself
+#     when the tasks need much memory.
+#
+# Settings, given as environment variables:
+#   LOCAL_SBATCH_CORES   number of cores to plan with  (default: all cores)
+#   LOCAL_SBATCH_MAXPAR  most tasks to run at once     (default: no extra limit)
+#   LOCAL_SBATCH_STATE   directory for the job counter (default ~/.local_sbatch)
+#   LOCAL_SBATCH_FORCE   set to 1 to run even when a real SLURM is installed
+#
+# The file runs with the bash 3.2 that ships with macOS.
+
+me="sbatch (local stand-in)"
+
+# Refuse to shadow a real SLURM installation.
+if command -v scontrol > /dev/null 2>&1 && [ "${LOCAL_SBATCH_FORCE:-0}" != "1" ]; then
+  echo "$me: a real SLURM is installed on this computer (scontrol was found)." 1>&2
+  echo "Remove the mac directory from your PATH, or set LOCAL_SBATCH_FORCE=1." 1>&2
+  exit 1
+fi
+
+parsable=0
+wait_for_job=0
+array_spec=""
+output=""
+error=""
+job_name=""
+cpus=1
+exports=""
+script=""
+
+# apply_option OPTION: record one sbatch option. Unknown options are ignored.
+apply_option() {
+  case "$1" in
+    --parsable) parsable=1 ;;
+    --wait|-W) wait_for_job=1 ;;
+    --array=*) array_spec="${1#--array=}" ;;
+    --output=*) output="${1#--output=}" ;;
+    --error=*) error="${1#--error=}" ;;
+    --job-name=*) job_name="${1#--job-name=}" ;;
+    --cpus-per-task=*) cpus="${1#--cpus-per-task=}" ;;
+    --export=*) exports="${1#--export=}" ;;
+  esac
+}
+
+# The options come first, then the script, then the arguments of the script.
+command_line_options=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --*=*|--parsable|--wait|-W)
+      command_line_options+=("$1")
+      shift
+      ;;
+    -J|-o|-e|-a|-c|-p|-t|-N|-n)
+      # Short options with a separate value.
+      case "$1" in
+        -J) command_line_options+=("--job-name=$2") ;;
+        -o) command_line_options+=("--output=$2") ;;
+        -e) command_line_options+=("--error=$2") ;;
+        -a) command_line_options+=("--array=$2") ;;
+        -c) command_line_options+=("--cpus-per-task=$2") ;;
+      esac
+      shift 2
+      ;;
+    --*)
+      # A long option without a value that this stand-in does not know.
+      shift
+      ;;
+    *)
+      script="$1"
+      shift
+      break
+      ;;
+  esac
+done
+
+if [ -z "$script" ]; then
+  echo "$me: no script was given" 1>&2
+  echo "Usage: sbatch [options] script [arguments]" 1>&2
+  exit 1
+fi
+if [ ! -f "$script" ]; then
+  echo "$me: script $script not found" 1>&2
+  exit 1
+fi
+
+# The #SBATCH lines of the script, up to the first command.
+while IFS= read -r line; do
+  case "$line" in
+    "#SBATCH "*)
+      for word in ${line#\#SBATCH }; do
+        apply_option "$word"
+      done
+      ;;
+    "#"*|"") ;;
+    *) break ;;
+  esac
+done < "$script"
+
+# The options on the command line win over those in the script.
+if [ ${#command_line_options[@]} -gt 0 ]; then
+  for option in "${command_line_options[@]}"; do
+    apply_option "$option"
+  done
+fi
+
+if [ -z "$job_name" ]; then
+  job_name="$(basename "$script")"
+fi
+case "$cpus" in
+  ''|*[!0-9]*|0) cpus=1 ;;
+esac
+
+# The job number: a counter that is kept between calls.
+state="${LOCAL_SBATCH_STATE:-$HOME/.local_sbatch}"
+mkdir -p "$state" || exit 1
+job_id=1000
+if [ -r "$state/last_job_id" ]; then
+  job_id="$(cat "$state/last_job_id")"
+  case "$job_id" in
+    ''|*[!0-9]*) job_id=1000 ;;
+  esac
+fi
+job_id=$((job_id + 1))
+echo "$job_id" > "$state/last_job_id"
+
+# The number of cores of this computer.
+cores="${LOCAL_SBATCH_CORES:-}"
+if [ -z "$cores" ]; then
+  cores="$(sysctl -n hw.ncpu 2> /dev/null || getconf _NPROCESSORS_ONLN 2> /dev/null)"
+fi
+case "$cores" in
+  ''|*[!0-9]*|0) cores=1 ;;
+esac
+
+# The tasks of the array: "1-8", "2,4,8", or "1-8%2".
+tasks=""
+array_limit=0
+if [ -n "$array_spec" ]; then
+  case "$array_spec" in
+    *%*)
+      array_limit="${array_spec##*%}"
+      array_spec="${array_spec%%%*}"
+      ;;
+  esac
+  old_ifs="$IFS"
+  IFS=","
+  for part in $array_spec; do
+    case "$part" in
+      *-*)
+        first="${part%%-*}"
+        last="${part##*-}"
+        index="$first"
+        while [ "$index" -le "$last" ]; do
+          tasks="$tasks $index"
+          index=$((index + 1))
+        done
+        ;;
+      *) tasks="$tasks $part" ;;
+    esac
+  done
+  IFS="$old_ifs"
+fi
+
+# How many tasks may run at the same time.
+at_once=$((cores / cpus))
+if [ "$at_once" -lt 1 ]; then
+  at_once=1
+fi
+case "$array_limit" in
+  ''|*[!0-9]*|0) ;;
+  *) if [ "$array_limit" -lt "$at_once" ]; then at_once="$array_limit"; fi ;;
+esac
+case "${LOCAL_SBATCH_MAXPAR:-}" in
+  ''|*[!0-9]*|0) ;;
+  *) if [ "$LOCAL_SBATCH_MAXPAR" -lt "$at_once" ]; then at_once="$LOCAL_SBATCH_MAXPAR"; fi ;;
+esac
+
+# file_name PATTERN TASK: fill in %j, %A, %a, and %x.
+file_name() {
+  local name="$1" task="$2" full_id="$job_id"
+  if [ -n "$task" ]; then
+    full_id="${job_id}_${task}"
+  fi
+  echo "$name" | sed -e "s/%A/$job_id/g" -e "s/%a/$task/g" -e "s/%j/$full_id/g" \
+    -e "s/%x/$job_name/g"
+}
+
+# run_job TASK: run the script once. TASK is empty for a job without an array.
+run_job() {
+  local task="$1" out_file err_file pattern
+  shift
+  if [ -n "$output" ]; then
+    pattern="$output"
+  elif [ -n "$task" ]; then
+    pattern="slurm-%A_%a.out"
+  else
+    pattern="slurm-%j.out"
+  fi
+  out_file="$(file_name "$pattern" "$task")"
+  if [ -n "$error" ]; then
+    err_file="$(file_name "$error" "$task")"
+  else
+    err_file="$out_file"
+  fi
+  (
+    # The variables that SLURM would set for the job.
+    export SLURM_JOB_ID="$job_id"
+    export SLURM_JOB_NAME="$job_name"
+    export SLURM_CPUS_PER_TASK="$cpus"
+    export SLURM_SUBMIT_DIR="$PWD"
+    if [ -n "$task" ]; then
+      export SLURM_ARRAY_JOB_ID="$job_id"
+      export SLURM_ARRAY_TASK_ID="$task"
+    fi
+    # The variables in --export=ALL,NAME=value.
+    old_ifs="$IFS"
+    IFS=","
+    for item in $exports; do
+      case "$item" in
+        *=*) export "${item%%=*}=${item#*=}" ;;
+      esac
+    done
+    IFS="$old_ifs"
+    if [ "$err_file" == "$out_file" ]; then
+      bash "$script" "$@" > "$out_file" 2>&1
+    else
+      bash "$script" "$@" > "$out_file" 2> "$err_file"
+    fi
+  )
+}
+
+# The answer comes first, as with the real sbatch, so that a script that
+# reads the job number is not confused by later messages.
+if [ "$parsable" -eq 1 ]; then
+  echo "$job_id"
+else
+  echo "Submitted batch job $job_id"
+fi
+if [ -n "$tasks" ]; then
+  echo "$me: running job $job_id ($job_name) now, tasks$tasks, $at_once at a time" 1>&2
+else
+  echo "$me: running job $job_id ($job_name) now" 1>&2
+fi
+
+status=0
+if [ -z "$tasks" ]; then
+  run_job "" "$@"
+  status=$?
+else
+  running=""
+  for task in $tasks; do
+    # Wait for a free place. The bash of macOS has no "wait -n", so the
+    # running tasks are checked once a second.
+    while :; do
+      still=""
+      count=0
+      for pid in $running; do
+        if kill -0 "$pid" 2> /dev/null; then
+          still="$still $pid"
+          count=$((count + 1))
+        else
+          wait "$pid" || status=1
+        fi
+      done
+      running="$still"
+      if [ "$count" -lt "$at_once" ]; then
+        break
+      fi
+      sleep 1
+    done
+    run_job "$task" "$@" &
+    running="$running $!"
+  done
+  for pid in $running; do
+    wait "$pid" || status=1
+  done
+fi
+
+echo "$me: job $job_id finished" 1>&2
+
+# The real sbatch reports only whether the job was accepted, unless --wait
+# was given. A script that submits a second job must not stop because the
+# first one failed.
+if [ "$wait_for_job" -eq 1 ]; then
+  exit $status
+fi
+exit 0

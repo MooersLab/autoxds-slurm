@@ -88,10 +88,13 @@ Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`.
 - Use two spaces for indentation and quote every variable expansion. The
   cell is the one exception, because it must split into six words.
 - Use only straight ASCII quotes in the scripts.
+- Keep the scripts free of constructs that bash 3.2 lacks, such as
+  associative arrays, `mapfile`, `wait -n`, and `${name,,}`. macOS ships
+  bash 3.2.
 - Run the linter before submitting:
 
   ```bash
-  shellcheck cumulativeNruns.sh parallelNruns.sh oneRunDminFind.sh oneRunDminSelect.sh examples/*.sh tests/run_tests.sh
+  shellcheck cumulativeNruns.sh parallelNruns.sh oneRunDminFind.sh oneRunDminSelect.sh mac/sbatch examples/*.sh tests/run_tests.sh
   ```
 
 ## Code of conduct

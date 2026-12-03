@@ -40,9 +40,11 @@
 # Optional settings, passed with sbatch --export=ALL,NAME=value:
 #   OLLAMA_MODULE  module that supplies Ollama       (default ollama)
 #                  Set it to an empty string to use ollama from your PATH.
+#                  On a Mac the default is the empty string.
 #   OLLAMA_MODELS  directory that holds the models   (default of the module)
 #   AUTOXDS_SLURM  directory of the autoxds-slurm repository
-#                                                    (default ~/autoxds-slurm)
+#                  (default ~/autoxds-slurm, or the directory of this script
+#                  when it is run directly)
 #   COMMENTARY     set to no to skip the commentary  (default yes)
 #   PULL           set to yes to download a model that is missing. This needs
 #                  network access from the compute node.  (default no)
@@ -77,6 +79,13 @@ if [ ! -d "$folder" ]; then
 fi
 folder="$(cd "$folder" && pwd)"
 
+# The repository is found beside this script when the script is run directly,
+# as on a Mac. Under SLURM the script is a copy in a spool directory, so the
+# default is ~/autoxds-slurm.
+script_dir="$(cd "$(dirname "$0")" 2> /dev/null && pwd)"
+if [ -z "${AUTOXDS_SLURM:-}" ] && [ -f "$script_dir/skills/dmin-select/dmin_select.py" ]; then
+  AUTOXDS_SLURM="$script_dir"
+fi
 AUTOXDS_SLURM="${AUTOXDS_SLURM:-$HOME/autoxds-slurm}"
 skill_dir="$AUTOXDS_SLURM/skills/dmin-select"
 if [ ! -f "$skill_dir/SKILL.md" ] || [ ! -f "$skill_dir/dmin_select.py" ]; then
@@ -92,7 +101,12 @@ fi
 # ---------------------------------------------------------------------------
 # Load Ollama
 # ---------------------------------------------------------------------------
-OLLAMA_MODULE="${OLLAMA_MODULE-ollama}"
+if [ "$(uname -s)" == "Darwin" ]; then
+  # On a Mac, Ollama is installed as a program and not as a module.
+  OLLAMA_MODULE="${OLLAMA_MODULE-}"
+else
+  OLLAMA_MODULE="${OLLAMA_MODULE-ollama}"
+fi
 if [ -n "$OLLAMA_MODULE" ]; then
   # A batch job does not always inherit the module command, so look for it.
   if ! command -v module > /dev/null 2>&1; then

@@ -12,6 +12,7 @@ high-resolution limit.
 | `oneRunDminFind.sh`                 | [oneRunDminFind.sh](#onerundminfindsh)              |
 | `oneRunDminSelect.sh` and the `dmin-select` skill | [oneRunDminSelect.sh](#onerundminselectsh) |
 | The six scripts in `examples`       | [Single-run scripts](#single-run-scripts-in-examples) |
+| `mac/sbatch`                        | [The stand-in for sbatch](#the-stand-in-for-sbatch) |
 
 ## Arguments shared by the multi-run scripts
 
@@ -75,8 +76,8 @@ Pass these with `sbatch --export=ALL,NAME=value`.
 | `XDS_MODULE` | Module that supplies XDS                      | `XDS/20260616`                             |
 | `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
 | `CCP4_MODULE` | Module that supplies CCP4                    | `ccp4/9.0.005`                             |
-| `AUTOXDS`    | Path to `autoxds.sh`                          | `~/software/autoxds4sooner/autoxds.sh`     |
-| `MULTISCALE` | Path to `multiscale.sh`                       | `~/software/autoxds4sooner/multiscale.sh`  |
+| `AUTOXDS`    | Path to `autoxds.sh`                          | `$AUTOXDS_HOME/autoxds.sh`     |
+| `MULTISCALE` | Path to `multiscale.sh`                       | `$AUTOXDS_HOME/multiscale.sh`  |
 
 When a job is resumed with `START`, the merges still screen the runs from
 run 1, so the runs from the earlier job are included.
@@ -152,8 +153,8 @@ Place these before the command.
 | `XDS_MODULE`      | Module that supplies XDS                       | `XDS/20260616`                             |
 | `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
 | `CCP4_MODULE`     | Module that supplies CCP4                      | `ccp4/9.0.005`                             |
-| `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
-| `MULTISCALE`      | Path to `multiscale.sh`                        | `~/software/autoxds4sooner/multiscale.sh`  |
+| `AUTOXDS`         | Path to `autoxds.sh`                           | `$AUTOXDS_HOME/autoxds.sh`     |
+| `MULTISCALE`      | Path to `multiscale.sh`                        | `$AUTOXDS_HOME/multiscale.sh`  |
 
 ### The MERGE_EVERY setting
 
@@ -315,7 +316,7 @@ every outer shell is below the threshold.
 | `XDS_MODULE` | Module that supplies XDS                                 | `XDS/20260616`                         |
 | `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
 | `CCP4_MODULE` | Module that supplies CCP4                               | `ccp4/9.0.005`                         |
-| `AUTOXDS`    | Path to `autoxds.sh`                                     | `~/software/autoxds4sooner/autoxds.sh` |
+| `AUTOXDS`    | Path to `autoxds.sh`                                     | `$AUTOXDS_HOME/autoxds.sh` |
 
 ### Log files
 
@@ -554,8 +555,8 @@ Pass these with `sbatch --export=ALL,NAME=value`.
 | `XDS_MODULE` | Module that supplies XDS                       | `XDS/20260616`                                                |
 | `DURIN_MODULE` | Module that supplies the Durin plugin for XDS | `durin/2026.08-GCCcore-14.3.0` |
 | `CCP4_MODULE` | Module that supplies CCP4 and SHELX           | `ccp4/9.0.005`                                                |
-| `AUTOXDS`    | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`                        |
-| `SOLVE`      | Path to `solve_structure_lite`                 | `~/software/autoxds4sooner/autoxdsfiles/solve_structure_lite` |
+| `AUTOXDS`    | Path to `autoxds.sh`                           | `$AUTOXDS_HOME/autoxds.sh`                        |
+| `SOLVE`      | Path to `solve_structure_lite`                 | `$AUTOXDS_HOME/autoxdsfiles/solve_structure_lite` |
 | `SHELX_BIN`  | Directory that holds other copies of the SHELX programs | not set, so the copies in the CCP4 module are used   |
 | `CCP4_BIN`   | Directory of CCP4 programs to add to the `PATH` | not set                                                      |
 
@@ -611,6 +612,104 @@ SHELXE.
   inside each job and not on the login node.
 - The scripts no longer add `/opt/oscer/software-el9/ccp4/9.0.005/ccp4-9/bin`
   to the `PATH`. Set `CCP4_BIN` to that directory if you need it.
+
+## The helper scripts and AUTOXDS_HOME
+
+Every script takes the SSRL helper scripts from one folder, named in
+`AUTOXDS_HOME`.
+
+| File in `AUTOXDS_HOME`                 | Used by                                              |
+|:---------------------------------------|:-----------------------------------------------------|
+| `autoxds.sh`                           | Every script that processes images                   |
+| `multiscale.sh`                        | `cumulativeNruns.sh` and `parallelNruns.sh`          |
+| `autoxdsfiles/solve_structure_lite`    | The two structure-solution examples                  |
+
+| Computer | Default of `AUTOXDS_HOME`                                                       |
+|:---------|:--------------------------------------------------------------------------------|
+| Sooner and other Linux computers | `~/software/autoxds4sooner`                             |
+| Mac      | `~/software/autoxds4mac`, or `~/software/autoxds` when only that folder holds `autoxds.sh` |
+
+The variables `AUTOXDS`, `MULTISCALE`, and `SOLVE` still name single files
+and win over `AUTOXDS_HOME`.
+
+## Defaults on a Mac
+
+A script treats the computer as a Mac when `uname -s` prints `Darwin`.
+
+| Setting         | Default on a Mac                                                    |
+|:----------------|:--------------------------------------------------------------------|
+| `XDS_MODULE`    | Empty. No module is loaded.                                         |
+| `DURIN_MODULE`  | Empty. No module is loaded.                                         |
+| `CCP4_MODULE`   | Empty. No module is loaded.                                         |
+| `OLLAMA_MODULE` | Empty. `ollama` is taken from the `PATH`.                           |
+| `CCP4_BIN`      | `/Applications/ccp4-9.0/ccp4-9/bin`, when that folder exists.       |
+| `AUTOXDS_HOME`  | As in the table above.                                              |
+
+A value that you set yourself always wins. A module that you name
+explicitly is loaded on a Mac too. See [macos.md](macos.md) for the setup.
+
+## The stand-in for sbatch
+
+`mac/sbatch` takes the place of `sbatch` on a computer without SLURM. It runs
+each job on that computer at once and returns when the job has finished.
+
+### Synopsis
+
+```bash
+export PATH="$HOME/autoxds-slurm/mac:$PATH"
+sbatch [options] script [arguments]
+```
+
+### Options
+
+| Option                          | Effect                                                              |
+|:--------------------------------|:--------------------------------------------------------------------|
+| `--parsable`                    | Prints only the job number.                                         |
+| `--array=SPEC`                  | Runs one task per number. `SPEC` is a range, a list, or a mixture, with an optional limit after `%`. |
+| `--cpus-per-task=N`             | Sets how many tasks run at once (see below).                        |
+| `--output=FILE`, `--error=FILE` | Names the log files. `%j`, `%A`, `%a`, and `%x` are filled in. Without `--error`, both streams go to the output file. |
+| `--job-name=NAME`               | Names the job, for `%x` and for the messages.                       |
+| `--export=ALL,NAME=value`       | Passes the variables to the job. The rest of the environment is always passed. |
+| `--wait`                        | Returns the exit status of the job.                                 |
+| `--dependency=...`              | Accepted. It is met by its nature, because jobs run in the order of submission. |
+| Other options                   | Ignored, among them `--partition`, `--mem`, `--time`, `--nodes`, and `--ntasks`. |
+
+The `#SBATCH` lines of the script are read up to its first command. An option
+on the command line wins over the same option in the script.
+
+### Tasks at once
+
+```text
+tasks at once = cores of the computer / --cpus-per-task, and at least 1
+```
+
+The limit after `%` in `--array` and the variable `LOCAL_SBATCH_MAXPAR` can
+lower the number, but not raise it. Memory is not considered.
+
+### Variables set for the job
+
+`SLURM_JOB_ID`, `SLURM_JOB_NAME`, `SLURM_CPUS_PER_TASK`, `SLURM_SUBMIT_DIR`,
+and for an array also `SLURM_ARRAY_JOB_ID` and `SLURM_ARRAY_TASK_ID`.
+
+### Settings
+
+| Variable               | Description                                           | Default            |
+|:-----------------------|:------------------------------------------------------|:-------------------|
+| `LOCAL_SBATCH_CORES`   | Number of cores to plan with                          | all cores          |
+| `LOCAL_SBATCH_MAXPAR`  | Most tasks to run at once                             | no extra limit     |
+| `LOCAL_SBATCH_STATE`   | Folder that keeps the last job number                 | `~/.local_sbatch`  |
+| `LOCAL_SBATCH_FORCE`   | Set to `1` to run beside a real SLURM                 | not set            |
+
+### Differences from the real sbatch
+
+- The command returns when the job has finished, not when it is queued.
+- Its exit status is 0 when the job was started, whatever the job returned,
+  unless `--wait` is given. This matches the real command, which reports only
+  that a job was accepted.
+- A quoted argument stays one argument. The job launcher on Sooner splits it.
+- There is no queue and there are no companion commands such as `squeue`.
+- The stand-in refuses to run when `scontrol` is on the `PATH`, so that it
+  cannot hide a real SLURM by accident.
 
 ## The FRIEDEL setting
 
@@ -712,6 +811,8 @@ suffix `_old`.
 - The first image of each run must be named `<stem>_<run>_00001.cbf`.
 - The module names of XDS, Durin, and CCP4 are set for Sooner. Set
   `XDS_MODULE`, `DURIN_MODULE`, and `CCP4_MODULE` for another cluster.
+- `mac/sbatch` and the defaults on a Mac were tested on Linux with a
+  stand-in for `uname`, not on macOS itself.
 - The scripts load Durin, but they still expect CBF images. The first image
   of each run must have the extension `.cbf`.
 - `solve_structure_lite` sets the minimum distance between sites for sulfur

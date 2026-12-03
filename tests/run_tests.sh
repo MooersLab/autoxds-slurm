@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Tests for cumulativeNruns.sh, parallelNruns.sh, oneRunDminFind.sh,
-# oneRunDminSelect.sh, the dmin-select skill, and the single-run scripts in
-# examples.
+# oneRunDminSelect.sh, the dmin-select skill, the single-run scripts in
+# examples, the sbatch stand-in in mac, and the defaults on a Mac.
 #
 # The tests need neither SLURM, XDS, nor CCP4. Small stand-in programs
 # replace sbatch, module, autoxds, multiscale, mtzdmp, solve_structure_lite,
@@ -32,6 +32,10 @@ CELL='114.10 114.10 114.10 90.00 90.00 90.00'
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# Report the shell and the computer, because both matter for portability.
+echo "Running with bash ${BASH_VERSION} on $(uname -s) $(uname -m)"
+echo
 
 pass=0
 fail=0
@@ -222,6 +226,18 @@ cat > "$work/bin/sbatch" <<'STUB'
 #!/usr/bin/env bash
 echo "SBATCH mode=${PNR_MODE:-} friedel=${PNR_FRIEDEL:-} cell=${PNR_CELL:-} $*" >> "$CALL_LOG"
 echo "4242;sooner"
+STUB
+
+# uname: the tests describe the behavior on the cluster unless they say
+# otherwise, so the computer reports itself as Linux here, even when the
+# tests are run on a Mac. The tests under "defaults on a Mac" replace this
+# stand-in with one that reports a Mac.
+cat > "$work/bin/uname" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -m) echo x86_64 ;;
+  *) echo Linux ;;
+esac
 STUB
 
 chmod +x "$work/bin/"*
@@ -1113,6 +1129,255 @@ run_it bash "$DMINSELECT" "$dmf" llama3.1:8b "cc_half >= 0.90"
 check "the job exits with status 1 when no test meets the criteria" status_is 1
 
 unset AUTOXDS_SLURM
+
+# ---------------------------------------------------------------------------
+# The sbatch stand-in for a computer without SLURM
+# ---------------------------------------------------------------------------
+echo
+echo "mac/sbatch"
+
+LOCAL_SBATCH="$repo/mac/sbatch"
+export LOCAL_SBATCH_STATE="$work/sbatch_state"
+mkdir -p "$work/jobs"
+
+# A small job that reports what it was given.
+cat > "$work/jobs/report.sh" <<'JOB'
+#!/usr/bin/env bash
+#SBATCH --job-name=report
+#SBATCH --output=report_%j.out
+#SBATCH --cpus-per-task=2
+echo "task=${SLURM_ARRAY_TASK_ID:-none} count=$# first=${1:-} foo=${FOO:-} job=${SLURM_JOB_ID:-}"
+if [ "${1:-}" == "fail" ]; then
+  exit 3
+fi
+JOB
+
+# A job that records when it starts and ends, to show what runs at once.
+cat > "$work/jobs/timed.sh" <<'JOB'
+#!/usr/bin/env bash
+echo "start $SLURM_ARRAY_TASK_ID" >> "$TIMED_LOG"
+sleep 1
+echo "end $SLURM_ARRAY_TASK_ID" >> "$TIMED_LOG"
+JOB
+
+# in_jobs COMMAND...: run a command in the job directory.
+in_jobs() {
+  (cd "$work/jobs" && "$@")
+}
+
+run_it bash -n "$LOCAL_SBATCH"
+check "the stand-in has valid syntax" status_is 0
+
+run_it in_jobs bash "$LOCAL_SBATCH"
+check "it rejects a call without a script" status_is 1
+
+run_it in_jobs bash "$LOCAL_SBATCH" nowhere.sh
+check "it reports a script that does not exist" status_is 1
+
+fresh_data 1
+job="$(in_jobs bash "$LOCAL_SBATCH" --parsable report.sh 'a b' c 2> /dev/null)"
+check "--parsable prints only the job number" bash -c "echo '$job' | grep -q '^[0-9][0-9]*$'"
+check "the #SBATCH line names the output file" test -s "$work/jobs/report_${job}.out"
+check "a quoted argument stays one argument" grep -q "count=2 first=a b " "$work/jobs/report_${job}.out"
+check "the job sees its job number" grep -q "job=${job}$" "$work/jobs/report_${job}.out"
+
+fresh_data 1
+run_it in_jobs bash "$LOCAL_SBATCH" report.sh
+check "without --parsable it answers like sbatch" out_has "^Submitted batch job [0-9][0-9]*$"
+
+fresh_data 1
+job="$(in_jobs bash "$LOCAL_SBATCH" --parsable --output=named_%j.out report.sh 2> /dev/null)"
+check "an option on the command line wins over the #SBATCH line" test -s "$work/jobs/named_${job}.out"
+
+fresh_data 1
+job="$(in_jobs bash "$LOCAL_SBATCH" --parsable --export=ALL,FOO=bar report.sh 2> /dev/null)"
+check "--export passes a variable to the job" grep -q "foo=bar " "$work/jobs/report_${job}.out"
+
+fresh_data 1
+job="$(in_jobs bash "$LOCAL_SBATCH" --parsable --array=1-3 --output=array_%A_%a.out report.sh 2> /dev/null)"
+check "an array writes one output file per task" test -s "$work/jobs/array_${job}_3.out"
+check "each task sees its task number" grep -q "task=2 " "$work/jobs/array_${job}_2.out"
+
+fresh_data 1
+job="$(in_jobs bash "$LOCAL_SBATCH" --parsable --array=2,5 --output=list_%A_%a.out report.sh 2> /dev/null)"
+check "an array can be a list of numbers" test -s "$work/jobs/list_${job}_5.out"
+check "a number that is not in the list is not run" test ! -e "$work/jobs/list_${job}_3.out"
+
+fresh_data 1
+export LOCAL_SBATCH_CORES=8
+run_it in_jobs bash "$LOCAL_SBATCH" --array=1-4 --output=c_%A_%a.out report.sh
+check "the tasks at once are the cores divided by the cores per task" out_has "tasks 1 2 3 4, 4 at a time"
+run_it in_jobs bash "$LOCAL_SBATCH" --array=1-4%2 --output=c_%A_%a.out report.sh
+check "a limit after the percent sign lowers the tasks at once" out_has ", 2 at a time"
+run_it in_jobs bash "$LOCAL_SBATCH" --array=1-4 --cpus-per-task=20 --output=c_%A_%a.out report.sh
+check "a task that asks for more cores than exist runs alone" out_has ", 1 at a time"
+export LOCAL_SBATCH_MAXPAR=3
+run_it in_jobs bash "$LOCAL_SBATCH" --array=1-4 --output=c_%A_%a.out report.sh
+check "LOCAL_SBATCH_MAXPAR lowers the tasks at once" out_has ", 3 at a time"
+unset LOCAL_SBATCH_MAXPAR
+
+export TIMED_LOG="$work/jobs/timed_serial.log"
+run_it in_jobs bash "$LOCAL_SBATCH" --array=1-2 --cpus-per-task=8 --output=t_%A_%a.out timed.sh
+check "tasks that run one at a time do not overlap" bash -c "[ \"\$(tr '\n' ' ' < '$TIMED_LOG')\" == 'start 1 end 1 start 2 end 2 ' ]"
+export TIMED_LOG="$work/jobs/timed_parallel.log"
+run_it in_jobs bash "$LOCAL_SBATCH" --array=1-2 --cpus-per-task=1 --output=t_%A_%a.out timed.sh
+check "tasks that run at once overlap" bash -c "[ \"\$(head -n 2 '$TIMED_LOG' | cut -d' ' -f1 | tr '\n' ' ')\" == 'start start ' ]"
+unset LOCAL_SBATCH_CORES TIMED_LOG
+
+fresh_data 1
+run_it in_jobs bash "$LOCAL_SBATCH" report.sh fail
+check "a failed job still counts as submitted" status_is 0
+run_it in_jobs bash "$LOCAL_SBATCH" --wait report.sh fail
+check "--wait returns the exit status of the job" status_is 3
+
+mkdir -p "$work/slurmbin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/slurmbin/scontrol"
+chmod +x "$work/slurmbin/scontrol"
+run_it in_jobs env PATH="$work/slurmbin:$PATH" bash "$LOCAL_SBATCH" report.sh
+check "it refuses to run where a real SLURM is installed" status_is 1
+run_it in_jobs env PATH="$work/slurmbin:$PATH" LOCAL_SBATCH_FORCE=1 bash "$LOCAL_SBATCH" report.sh
+check "LOCAL_SBATCH_FORCE=1 overrides the refusal" status_is 0
+
+# The scripts of the repository, run through the stand-in from start to end.
+# The stand-in is called through a small wrapper, so that these tests do not
+# depend on the file mac/sbatch being marked as executable.
+mkdir -p "$work/shimbin"
+printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$LOCAL_SBATCH" > "$work/shimbin/sbatch"
+chmod +x "$work/shimbin/sbatch"
+fresh_data 3
+run_it in_jobs env PATH="$work/shimbin:$PATH" MERGE_EVERY=1 MERGE_CPUS=1 bash "$PARALLEL" xtal 1.50 198 "$CELL" "$work/data" 3
+check "parallelNruns.sh runs to the end through the stand-in" status_is 0
+check "every run is processed" log_count_is "^AUTOXDS" 3
+check "the merge of runs 1 to 2 is made" log_has "-mergedir runs1to2 -friedel true -data xtal_1_xds -data xtal_2_xds$"
+check "the final merge is made after the runs" log_has "-mergedir runs1to3 -friedel true -data xtal_1_xds -data xtal_2_xds -data xtal_3_xds$"
+check "the merged file exists" test -s "$work/data/runs1to3/merge_aimless.mtz"
+check "the log files of the runs are written" bash -c "ls '$work/jobs'/parallelNruns_xtal_*_3.out > /dev/null 2>&1"
+
+fresh_data 1
+run_it in_jobs env PATH="$work/shimbin:$PATH" bash "$DMINFIND" xtal 198 "$CELL" "$work/data" 1 2.00 1.50 5
+check "oneRunDminFind.sh runs to the end through the stand-in" status_is 0
+check "every limit is tested" log_count_is "^AUTOXDS" 6
+check "the summary job writes the table after the tests" grep -q "Suggested limit: 1.70 A" "$work/data/xtal_1_dminFind/dminFind_summary.txt"
+
+fresh_data 2
+run_it in_jobs env PATH="$work/shimbin:$PATH" bash "$LOCAL_SBATCH" --parsable "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "cumulativeNruns.sh runs through the stand-in" log_has "-mergedir one2 -friedel true -data xtal_1_xds -data xtal_2_xds$"
+check "its log file is named by its #SBATCH line" bash -c "ls '$work/jobs'/cumulativeNruns_*.out > /dev/null 2>&1"
+
+# ---------------------------------------------------------------------------
+# Defaults on a Mac
+# ---------------------------------------------------------------------------
+echo
+echo "defaults on a Mac"
+
+# A stand-in for uname that reports a Mac, and a home directory that holds
+# autoxds4mac. The variables AUTOXDS, MULTISCALE, and SOLVE are removed for
+# these tests, so that the scripts must find the helpers by themselves.
+mkdir -p "$work/macbin" "$work/machome/software/autoxds4mac/autoxdsfiles"
+cat > "$work/macbin/uname" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -s) echo Darwin ;;
+  -m) echo arm64 ;;
+  *) echo Darwin ;;
+esac
+STUB
+chmod +x "$work/macbin/uname"
+cp "$work/bin/autoxds.sh" "$work/machome/software/autoxds4mac/autoxds.sh"
+cp "$work/bin/multiscale.sh" "$work/machome/software/autoxds4mac/multiscale.sh"
+cp "$work/bin/solve_structure_lite" "$work/machome/software/autoxds4mac/autoxdsfiles/solve_structure_lite"
+
+# on_mac COMMAND...: run a command as if on a Mac with a fresh environment.
+on_mac() {
+  env -u AUTOXDS -u MULTISCALE -u SOLVE HOME="$work/machome" \
+    PATH="$work/macbin:$PATH" "$@"
+}
+
+fresh_data 2
+run_it on_mac bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "cumulativeNruns.sh finds autoxds4mac on a Mac" log_count_is "^AUTOXDS" 2
+check "it finds multiscale.sh of autoxds4mac" log_has "^MULTISCALE "
+check "no module is loaded on a Mac" log_lacks "^MODULE"
+check "it exits with status 0" status_is 0
+
+fresh_data 2
+run_it on_mac env XDS_MODULE=XDS/20260616 bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "a module that is named explicitly is still loaded on a Mac" log_has "^MODULE load XDS/20260616$"
+
+fresh_data 1
+run_it on_mac bash "$EXAMPLES/oneRunCL.sh" xtal 1.80 198 "$CELL" "$work/data" 1
+check "oneRunCL.sh finds autoxds4mac on a Mac" log_has "^AUTOXDS xtal_1_00001.cbf -highres 1.80 "
+
+fresh_data 1
+run_it on_mac bash "$EXAMPLES/oneRunSAD2structureCL.sh" xtal 1.80 198 "$CELL" "$work/data" 1 Se 6
+check "the structure example finds solve_structure_lite of autoxds4mac" log_has "^SOLVE xtal_1_xds/xtal_1_truncate.mtz "
+
+fresh_data 3
+set_pnr 3
+export PNR_MODE=array SLURM_ARRAY_TASK_ID=1
+run_it on_mac bash "$PARALLEL"
+check "parallelNruns.sh finds autoxds4mac on a Mac" log_has "^AUTOXDS xtal_1_00001.cbf "
+
+fresh_data 1
+set_dmf
+export DMF_MODE=array SLURM_ARRAY_TASK_ID=1
+run_it on_mac bash "$DMINFIND"
+check "oneRunDminFind.sh finds autoxds4mac on a Mac" log_has "^AUTOXDS xtal_1_00001.cbf -highres 2.00 "
+
+# An older clone under the name autoxds is used when autoxds4mac is absent.
+mkdir -p "$work/machome2/software/autoxds"
+cp "$work/bin/autoxds.sh" "$work/machome2/software/autoxds/autoxds.sh"
+fresh_data 1
+run_it env -u AUTOXDS -u MULTISCALE -u SOLVE HOME="$work/machome2" PATH="$work/macbin:$PATH" bash "$EXAMPLES/oneRunCL.sh" xtal 1.80 198 "$CELL" "$work/data" 1
+check "the folder ~/software/autoxds is used when autoxds4mac is absent" log_has "^AUTOXDS xtal_1_00001.cbf "
+
+# On a computer that is not a Mac, the helpers are expected in
+# ~/software/autoxds4sooner.
+mkdir -p "$work/soonerhome/software/autoxds4sooner/autoxdsfiles"
+cp "$work/bin/autoxds.sh" "$work/soonerhome/software/autoxds4sooner/autoxds.sh"
+cp "$work/bin/multiscale.sh" "$work/soonerhome/software/autoxds4sooner/multiscale.sh"
+cp "$work/bin/solve_structure_lite" "$work/soonerhome/software/autoxds4sooner/autoxdsfiles/solve_structure_lite"
+on_sooner() {
+  env -u AUTOXDS -u MULTISCALE -u SOLVE HOME="$work/soonerhome" "$@"
+}
+
+fresh_data 2
+run_it on_sooner bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "cumulativeNruns.sh finds autoxds4sooner by default" log_count_is "^AUTOXDS" 2
+check "it finds multiscale.sh of autoxds4sooner" log_has "^MULTISCALE "
+
+fresh_data 1
+run_it on_sooner bash "$EXAMPLES/oneRunSAD2structureCL.sh" xtal 1.80 198 "$CELL" "$work/data" 1 Se 6
+check "the structure example finds the helpers of autoxds4sooner" log_has "^SOLVE xtal_1_xds/xtal_1_truncate.mtz "
+
+fresh_data 3
+set_pnr 3
+for task in 1 2 3; do
+  PNR_MODE=array SLURM_ARRAY_TASK_ID=$task on_sooner bash "$PARALLEL" > /dev/null 2>&1
+done
+export PNR_MODE=merge
+run_it on_sooner bash "$PARALLEL"
+check "parallelNruns.sh finds the helpers of autoxds4sooner" log_has "^MULTISCALE .*-mergedir runs1to3 "
+
+fresh_data 1
+set_dmf
+export DMF_MODE=array SLURM_ARRAY_TASK_ID=1
+run_it on_sooner bash "$DMINFIND"
+check "oneRunDminFind.sh finds autoxds.sh of autoxds4sooner" log_has "^AUTOXDS xtal_1_00001.cbf -highres 2.00 "
+
+# AUTOXDS_HOME names the folder of the helpers on any computer.
+mkdir -p "$work/shared/autoxdsfiles"
+cp "$work/bin/autoxds.sh" "$work/shared/autoxds.sh"
+cp "$work/bin/multiscale.sh" "$work/shared/multiscale.sh"
+fresh_data 2
+run_it env -u AUTOXDS -u MULTISCALE -u SOLVE AUTOXDS_HOME="$work/shared" bash "$CUMULATIVE" xtal 1.50 198 "$CELL" "$work/data" 2
+check "AUTOXDS_HOME names the folder of the helper scripts" log_count_is "^AUTOXDS" 2
+check "the modules are still loaded when the computer is not a Mac" log_has "^MODULE load ccp4/9.0.005$"
+
+make_search
+run_it on_mac bash "$DMINSELECT" "$dmf" llama3.1:8b "cc_half >= 0.30"
+check "oneRunDminSelect.sh loads no Ollama module on a Mac" log_lacks "^MODULE"
+check "it finds the skill beside the script when it is run directly" out_has "^Result: 1.70 A"
 
 # ---------------------------------------------------------------------------
 echo

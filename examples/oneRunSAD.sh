@@ -45,17 +45,42 @@ esac
 # ---------------------------------------------------------------------------
 # Software environment
 #
-# XDS, Durin, and CCP4 are installed in a common area on Sooner and are
+# On Sooner, XDS, Durin, and CCP4 are installed in a common area and are
 # loaded as modules. Durin is the plugin that XDS depends upon to read HDF5
 # images. CCP4 supplies POINTLESS, AIMLESS, TRUNCATE, MTZDMP, and the SHELX
 # programs. Set XDS_MODULE, DURIN_MODULE, or CCP4_MODULE to load another
 # version, or set any of them to an empty string to skip that module and
 # take the programs from your PATH. Set CCP4_BIN to add a directory of CCP4
 # programs to the PATH.
+#
+# On a Mac, no modules are loaded, CCP4 is taken from /Applications, and the
+# helper scripts are taken from autoxds4mac. See docs/macos.md.
+#
+# AUTOXDS_HOME is the directory that holds autoxds.sh, multiscale.sh, and
+# the autoxdsfiles folder.
 # ---------------------------------------------------------------------------
-XDS_MODULE="${XDS_MODULE-XDS/20260616}"
-DURIN_MODULE="${DURIN_MODULE-durin/2026.08-GCCcore-14.3.0}"
-CCP4_MODULE="${CCP4_MODULE-ccp4/9.0.005}"
+if [ "$(uname -s)" == "Darwin" ]; then
+  XDS_MODULE="${XDS_MODULE-}"
+  DURIN_MODULE="${DURIN_MODULE-}"
+  CCP4_MODULE="${CCP4_MODULE-}"
+  if [ -z "${CCP4_BIN:-}" ] && [ -d /Applications/ccp4-9.0/ccp4-9/bin ]; then
+    CCP4_BIN=/Applications/ccp4-9.0/ccp4-9/bin
+  fi
+  if [ -z "${AUTOXDS_HOME:-}" ]; then
+    AUTOXDS_HOME="$HOME/software/autoxds4mac"
+    for candidate in "$HOME/software/autoxds4mac" "$HOME/software/autoxds"; do
+      if [ -f "$candidate/autoxds.sh" ]; then
+        AUTOXDS_HOME="$candidate"
+        break
+      fi
+    done
+  fi
+else
+  XDS_MODULE="${XDS_MODULE-XDS/20260616}"
+  DURIN_MODULE="${DURIN_MODULE-durin/2026.08-GCCcore-14.3.0}"
+  CCP4_MODULE="${CCP4_MODULE-ccp4/9.0.005}"
+  AUTOXDS_HOME="${AUTOXDS_HOME:-$HOME/software/autoxds4sooner}"
+fi
 CCP4_BIN="${CCP4_BIN:-}"
 
 load_software() {
@@ -98,7 +123,7 @@ load_software() {
   fi
 }
 
-AUTOXDS="${AUTOXDS:-$HOME/software/autoxds4sooner/autoxds.sh}"
+AUTOXDS="${AUTOXDS:-$AUTOXDS_HOME/autoxds.sh}"
 load_software
 
 cd "$imagedir" || { echo "$ME: image directory $imagedir not found" 1>&2; exit 1; }

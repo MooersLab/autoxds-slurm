@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.5.0&color=brightcolor)
+![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.6.0&color=brightcolor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Bash](https://img.shields.io/badge/Bash-4.0+-4EAA25.svg)](https://www.gnu.org/software/bash/)
 
@@ -41,11 +41,14 @@ processing that are not available at SSRL.
   without editing a script.
 - Load XDS, Durin, and CCP4 as environment modules, with the versions set by
   `XDS_MODULE`, `DURIN_MODULE`, and `CCP4_MODULE`.
+- Run everything on a Mac without SLURM, with autoxds4mac and a small
+  stand-in for `sbatch` (`mac/sbatch`).
 - Test the logic of the scripts on a laptop without SLURM, XDS, or CCP4.
 
 ## Prerequisites
 
-- Bash 4.0 or later.
+- Bash. The scripts are written to run with bash 3.2 and later, which
+  includes the bash of macOS.
 - A SLURM cluster (`sbatch`, `squeue`, `sacct`, and `seff`).
 - [XDS](https://xds.mr.mpg.de/) (`xds_par` and `xscale_par`). On Sooner the
   scripts load it with `module load XDS/20260616`.
@@ -55,7 +58,9 @@ processing that are not available at SSRL.
 - [CCP4](https://www.ccp4.ac.uk/) (`pointless`, `aimless`, `truncate`, and
   `mtzdmp`). On Sooner the scripts load it with `module load ccp4/9.0.005`.
 - The bash ports of the SSRL scripts `autoxds.sh` and `multiscale.sh`. The
-  scripts expect them in `~/software/autoxds4sooner`.
+  scripts expect them in `~/software/autoxds4sooner`, or in
+  [autoxds4mac](https://github.com/MooersLab/autoxds4mac) on a Mac. Set
+  `AUTOXDS_HOME` to another folder.
 - SHELXC, SHELXD, and SHELXE, which come with CCP4, and the SSRL script
   `solve_structure_lite`. These are needed only for the structure-solution
   examples.
@@ -179,8 +184,9 @@ MAXPAR=4 TIME=02:00:00 ./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90
 | `XDS_MODULE`      | Module that supplies XDS                       | `XDS/20260616`                             |
 | `DURIN_MODULE`    | Module that supplies the Durin plugin for XDS  | `durin/2026.08-GCCcore-14.3.0`             |
 | `CCP4_MODULE`     | Module that supplies CCP4 and SHELX            | `ccp4/9.0.005`                             |
-| `AUTOXDS`         | Path to `autoxds.sh`                           | `~/software/autoxds4sooner/autoxds.sh`     |
-| `MULTISCALE`      | Path to `multiscale.sh`                        | `~/software/autoxds4sooner/multiscale.sh`  |
+| `AUTOXDS_HOME`    | Folder of `autoxds.sh` and `multiscale.sh`     | `~/software/autoxds4sooner`                |
+| `AUTOXDS`         | Path to `autoxds.sh`                           | `$AUTOXDS_HOME/autoxds.sh`                 |
+| `MULTISCALE`      | Path to `multiscale.sh`                        | `$AUTOXDS_HOME/multiscale.sh`              |
 
 `cumulativeNruns.sh` takes its SLURM settings from the `#SBATCH` lines at
 the top of the file. Override them on the `sbatch` command line.
@@ -229,6 +235,32 @@ cannot be loaded. List the installed versions with `module avail XDS`,
 `module avail durin`, and `module avail ccp4`. To use CCP4 programs from a directory that is not a
 module, name the directory in `CCP4_BIN`, and the scripts add it to the
 `PATH`.
+
+### The helper scripts
+
+All of the scripts take `autoxds.sh`, `multiscale.sh`, and
+`solve_structure_lite` from the folder in `AUTOXDS_HOME`. The default is
+`~/software/autoxds4sooner`. To use a shared copy, name its folder once.
+
+```bash
+export AUTOXDS_HOME=/path/to/shared/autoxds4sooner
+```
+
+### On a Mac
+
+The scripts detect macOS. They then load no modules, take CCP4 from
+`/Applications/ccp4-9.0/ccp4-9/bin`, and take the helper scripts from
+`~/software/autoxds4mac`. With the `mac` folder on your `PATH`, a stand-in
+for `sbatch` runs the jobs on the Mac, so the commands in this README work
+without SLURM.
+
+```bash
+export PATH="$HOME/autoxds-slurm/mac:$PATH"
+./parallelNruns.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 8
+```
+
+[docs/macos.md](docs/macos.md) has the setup and the details. Do not put the
+`mac` folder on your `PATH` on a cluster.
 
 ### Memory requests
 
@@ -784,8 +816,8 @@ failed status so that `sacct` draws your attention to it. Look in
 
 The test suite checks the logic of every script without SLURM, XDS, CCP4, or
 SHELX. Small stand-in programs replace `sbatch`, `module`, `autoxds`,
-`multiscale`, `mtzdmp`, `solve_structure_lite`, the SHELX programs, and the
-Ollama server, so the tests run in well under a minute on a laptop or a login
+`multiscale`, `mtzdmp`, `solve_structure_lite`, the SHELX programs, the
+Ollama server, and `uname`, so the tests run in well under a minute on a laptop or a login
 node. The tests need Python 3.
 
 ```bash
@@ -802,7 +834,7 @@ The last line reports the totals, and the exit status is 0 only when every
 test passes.
 
 ```text
-247 passed, 0 failed
+301 passed, 0 failed
 ```
 
 The tests cover these behaviors.
@@ -823,6 +855,8 @@ The tests cover these behaviors.
 | Selection of the limit | The rule for CC(1/2), I/sigma, and combined criteria, the spellings that are understood, failed tests, and the case where no test passes |
 | Language model      | Interpretation of plain English, rejection of invalid replies, and the discarding of a commentary with an invented number |
 | Selection job       | The Ollama module, the private server and its shutdown, a missing model, and the joining of split arguments |
+| Stand-in for `sbatch` | Arrays, the tasks at once, the log file names, `--export`, `--wait`, the refusal beside a real SLURM, and three scripts run from start to end |
+| Defaults by computer | The helpers and modules on a Mac and on Sooner, and `AUTOXDS_HOME`                |
 | Exit codes          | Status 0 for success, 1 for a problem during processing, 2 for a usage error       |
 
 The table parsing in `oneRunDminFind.sh` was checked against the summary
@@ -840,6 +874,8 @@ with those from the beamline.
   high-resolution limit, first by iterating with `oneRunCL.sh` and
   `summary-rename-dir`, then with `oneRunDminFind.sh`, and how to choose the
   limit with your own criteria with `oneRunDminSelect.sh`.
+- [docs/macos.md](docs/macos.md) shows how to run the scripts on a Mac with
+  autoxds4mac and without SLURM.
 - [skills/dmin-select/SKILL.md](skills/dmin-select/SKILL.md) is the skill
   that the language model follows. It states how criteria are interpreted and
   how the selection is made.
@@ -893,6 +929,7 @@ file for details.
 | 0.4.1   | CCP4 is loaded with module load ccp4/9.0.005, which also supplies the SHELX programs. Added CCP4_MODULE. | 2026 December 03 |
 | 0.4.2   | Durin is loaded with module load durin/2026.08-GCCcore-14.3.0. Added DURIN_MODULE. | 2026 December 03 |
 | 0.5.0   | Added the dmin-select skill and oneRunDminSelect.sh, which choose the resolution limit from a search with the criteria of the user, read by a local model through Ollama. | 2026 December 03 |
+| 0.6.0   | Added mac/sbatch, a stand-in for sbatch on a computer without SLURM, defaults for macOS with autoxds4mac, the AUTOXDS_HOME setting, and docs/macos.md. Fixed the default path of the helper scripts in cumulativeNruns.sh. | 2026 December 03 |
 
 ## Sources of funding
 
