@@ -10,6 +10,7 @@ high-resolution limit.
 | `cumulativeNruns.sh`                | [cumulativeNruns.sh](#cumulativenrunssh)            |
 | `parallelNruns.sh`                  | [parallelNruns.sh](#parallelnrunssh)                |
 | `oneRunDminFind.sh`                 | [oneRunDminFind.sh](#onerundminfindsh)              |
+| `oneRunDminSelect.sh` and the `dmin-select` skill | [oneRunDminSelect.sh](#onerundminselectsh) |
 | The six scripts in `examples`       | [Single-run scripts](#single-run-scripts-in-examples) |
 
 ## Arguments shared by the multi-run scripts
@@ -325,6 +326,153 @@ every outer shell is below the threshold.
 
 The task number is the position of the limit in the list, starting at 1.
 
+## oneRunDminSelect.sh
+
+### Synopsis
+
+```bash
+sbatch oneRunDminSelect.sh folder model criteria
+```
+
+| Position | Name       | Description                                                             |
+|:---------|:-----------|:------------------------------------------------------------------------|
+| 1        | `folder`   | Folder written by `oneRunDminFind.sh`. It holds the subfolders with the results of the resolution tests. |
+| 2        | `model`    | Name of an Ollama model, for example `llama3.1:8b`.                     |
+| 3        | `criteria` | Resolution criteria in plain English or in the structured form. Every argument from the third onward is joined into the criteria, because the job launcher on Sooner splits quoted arguments. |
+
+### The parts
+
+| File                                  | Role                                                                 |
+|:--------------------------------------|:---------------------------------------------------------------------|
+| `oneRunDminSelect.sh`                 | SLURM job. Loads Ollama, starts a private server, and runs the program. |
+| `skills/dmin-select/SKILL.md`         | The skill. Instructions that the language model follows.            |
+| `skills/dmin-select/dmin_select.py`   | The program. Reads the tables, checks the criteria, and makes the selection. |
+
+### Behavior of the job
+
+1. It checks the arguments, the skill directory, and `python3`.
+2. It loads the module in `OLLAMA_MODULE`.
+3. It finds a free port, sets `OLLAMA_HOST` to `127.0.0.1:<port>`, and starts
+   `ollama serve` in the background. The private port keeps the job apart
+   from other Ollama servers on the node.
+4. It waits up to 60 seconds for the server to answer.
+5. It checks that the model is installed with `ollama show`. When the model
+   is missing, the job lists the installed models and stops, unless `PULL` is
+   `yes`.
+6. It runs `dmin_select.py` with the folder, the criteria, the model, and the
+   address of the server.
+7. It stops the server when the job ends, whatever the outcome.
+
+### Division of work between the model and the program
+
+| Task                                                     | Done by     |
+|:---------------------------------------------------------|:------------|
+| Turn criteria in plain English into the structured form  | The model   |
+| Validate the structured criteria                         | The program |
+| Read the AIMLESS summary tables                          | The program |
+| Compare the statistics with the criteria                 | The program |
+| Select the limit                                         | The program |
+| Write a commentary of at most 120 words                  | The model   |
+| Discard a commentary with a number that is not in the data | The program |
+
+The model is called with a temperature of 0. It is asked for the criteria as
+JSON, and it is asked a second time when the first reply is invalid. A second
+invalid reply ends the job with a usage error. Criteria that are already in
+the structured form are not sent to the model for interpretation.
+
+### Criteria in the structured form
+
+```text
+statistic operator value [(shell)]
+```
+
+| Statistic       | Line in the AIMLESS summary table        | Larger is better | Range of the threshold |
+|:----------------|:-----------------------------------------|:-----------------|:-----------------------|
+| `cc_half`       | `Mn(I) half-set correlation CC(1/2)`     | Yes              | 0 to 1                 |
+| `i_over_sigma`  | `Mean((I)/sd(I))`                        | Yes              | 0 to 1000              |
+| `completeness`  | `Completeness`                           | Yes              | 0 to 100               |
+| `multiplicity`  | `Multiplicity`                           | Yes              | 0 to 10000             |
+| `rmeas`         | `Rmeas (all I+ & I-)`                    | No               | 0 to 100               |
+| `rpim`          | `Rpim (all I+ & I-)`                     | No               | 0 to 100               |
+| `rmerge`        | `Rmerge (all I+ and I-)`                 | No               | 0 to 100               |
+
+- The operators are `>=`, `<=`, `>`, and `<`. The operator `=` is read as
+  `>=` when larger is better and as `<=` otherwise.
+- The shell is `outer`, `overall`, or `inner`. The default is `outer`.
+- Criteria are separated by commas, semicolons, or the word `and`.
+- A completeness between 0 and 1 is read as a fraction and converted to
+  percent.
+- A threshold outside the range in the table is a usage error.
+- When no criteria are given to the program, it uses `cc_half >= 0.30`.
+
+### The selection rule
+
+1. A test is usable when its summary table has at least one statistic of the
+   outer shell. Other tests are listed as failed.
+2. A test passes when every criterion holds. A statistic that is missing
+   from the table fails its criterion.
+3. The passing test with the highest resolution is selected. The resolution
+   is the `High resolution limit` of all data in the table, which can differ
+   from the limit that was requested.
+4. When no test passes, each test receives a score. The score is the sum,
+   over the criteria, of the amount by which the test misses the threshold,
+   as a fraction of the threshold. The test with the lowest score is named as
+   the closest, and nothing is selected.
+
+### Where the tests are read from
+
+1. Files named `<stem>aimlessRun<run>_<limit>A_Summary.txt` in the folder.
+2. When there are none, the files `*_aimless.log` in the subfolders named
+   `<stem>_<run>_<limit>A_xds`.
+
+A subfolder without a summary table counts as a failed test. Subfolders that
+end in `_old` are ignored.
+
+### Output
+
+| File                             | Content                                                        |
+|:---------------------------------|:---------------------------------------------------------------|
+| `dminSelect_report.txt`          | The criteria as applied, the table, the result, and the commentary |
+| `dminSelect_report.json`         | The criteria, the selected limit, and the outer-shell statistics of every test |
+| `dminSelect_ollama_server.log`   | The log of the private Ollama server                           |
+| `oneRunDminSelect_<jobid>.out`   | The job log, written where the job was submitted               |
+
+All but the last are written in the folder.
+
+### Environment variables
+
+Pass these with `sbatch --export=ALL,NAME=value`.
+
+| Variable        | Description                                                    | Default            |
+|:----------------|:---------------------------------------------------------------|:-------------------|
+| `OLLAMA_MODULE` | Module that supplies Ollama. An empty string loads no module.  | `ollama`           |
+| `OLLAMA_MODELS` | Directory that holds the models, read by Ollama itself         | set by the module  |
+| `AUTOXDS_SLURM` | Directory of this repository, where the skill is found         | `~/autoxds-slurm`  |
+| `COMMENTARY`    | Set to `no` to skip the commentary                             | `yes`              |
+| `PULL`          | Set to `yes` to download a missing model with `ollama pull`    | `no`               |
+
+The job requests 20 cores, 28 GB, and 1 hour in the `32gb_20core` partition.
+Override these on the `sbatch` command line, for example to request a GPU
+node for a large model.
+
+### Running the program without a job
+
+```bash
+python3 skills/dmin-select/dmin_select.py folder [--criteria TEXT] [--model NAME]
+    [--ollama-host URL] [--skill FILE] [--no-commentary] [--output NAME]
+```
+
+Without `--model`, the criteria must be in the structured form, and no
+language model is involved.
+
+### Exit codes of the selection
+
+| Code | Meaning                                                                        |
+|:-----|:-------------------------------------------------------------------------------|
+| 0    | A limit was selected that meets every criterion.                               |
+| 1    | No test meets every criterion, or the job could not start Ollama or find the model. |
+| 2    | A usage error: missing arguments, a folder without tests, criteria that could not be understood, an unknown statistic, a threshold out of range, or a server that did not answer. |
+
 ## Single-run scripts in examples
 
 Each of the three examples comes in two forms. The plain form reads its
@@ -569,6 +717,11 @@ suffix `_old`.
 - `solve_structure_lite` sets the minimum distance between sites for sulfur
   before it reads `-anomatom`, so the distance does not change with the
   scatterer.
-- The suggested limit of `oneRunDminFind.sh` rests on CC(1/2) alone.
+- The suggested limit of `oneRunDminFind.sh` rests on CC(1/2) alone. Use
+  `oneRunDminSelect.sh` for other criteria.
+- `oneRunDminSelect.sh` selects among the limits that were tested. It does
+  not interpolate between them.
+- The module name `ollama` and the way models are installed on Sooner are
+  assumptions. Set `OLLAMA_MODULE` and `OLLAMA_MODELS` to match the cluster.
 - All tasks of the job array work in `imagedir` at the same time. Each
   `autoxds` task writes only into its own `<stem>_<run>_xds` directory.

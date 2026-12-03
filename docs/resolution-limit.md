@@ -6,12 +6,14 @@ outer shell holds mostly noise. The usual way to find the limit is to process
 one run several times with different limits and to compare the statistics of
 the outer shell.
 
-This page shows two ways to do that.
+This page shows two ways to do that, and a way to choose among the results.
 
 1. An iterative search with `examples/oneRunCL.sh`, one limit at a time,
    where you inspect each result before choosing the next limit.
 2. An automatic search with `oneRunDminFind.sh`, which tests a whole series
    of limits at once as a SLURM job array.
+3. A selection with `oneRunDminSelect.sh`, which applies your own criteria
+   to the results of the automatic search.
 
 Both use the same example as the [README](../README.md). The crystal is
 cubic with a unit cell of 114.10, 114.10, 114.10, 90.00, 90.00, 90.00, the
@@ -320,6 +322,156 @@ the test ends, its output is moved to `<stem>_<run>_<limit>A_xds` and the
 temporary directory is removed. The images are never copied, and the image
 directory itself gains no `<stem>_<run>_xds` directory.
 
+## Choosing the limit with your own criteria
+
+The suggestion of `oneRunDminFind.sh` uses one criterion, a CC(1/2) of at
+least 0.30 in the outer shell. That is a common recommendation, but not the
+only one. Many crystallographers require a mean I/sigma(I) of at least 1.5 or
+2.0, and some require both. `oneRunDminSelect.sh` applies whichever criteria
+you state.
+
+```text
+sbatch oneRunDminSelect.sh folder model criteria
+```
+
+| Argument   | Meaning                                                              |
+|:-----------|:---------------------------------------------------------------------|
+| `folder`   | Folder written by `oneRunDminFind.sh`, which holds the subfolders with the results |
+| `model`    | Name of an Ollama model, for example `llama3.1:8b`                   |
+| `criteria` | Your criteria, in plain English or in the structured form            |
+
+```bash
+sbatch oneRunDminSelect.sh /path/to/xtal/xtal_1_dminFind llama3.1:8b 'I over sigma of at least 2 in the outer shell'
+```
+
+```bash
+sbatch oneRunDminSelect.sh /path/to/xtal/xtal_1_dminFind llama3.1:8b 'CC half at least 0.3 and I over sigma at least 1.5'
+```
+
+### What the job does
+
+1. It loads the Ollama module and starts a private Ollama server on a free
+   port of the node. The server is stopped when the job ends.
+2. It checks that the model is installed.
+3. It gives the model the `dmin-select` skill and your criteria, and asks for
+   the criteria in a structured form.
+4. The program `dmin_select.py` checks that reply. It rejects a statistic
+   that does not exist and a threshold outside a sensible range.
+5. The program reads the AIMLESS summary table of every test, applies the
+   criteria, and selects the test that meets all of them at the highest
+   resolution.
+6. It asks the model for a short commentary, and it discards the commentary
+   if it contains a number that is not in the data.
+
+The model never reads a table and never makes the selection. This division
+matters, because a language model can misread or invent a number, and the
+choice of a resolution limit should not rest on that.
+
+### The selection rule
+
+- A test is usable when it has a summary table. A test that failed in
+  `autoxds` is never selected.
+- A test passes when it meets every criterion.
+- Among the tests that pass, the one at the highest resolution is selected.
+- When no test passes, no limit is selected. The report names the test that
+  misses by the least, and the job ends with a failed status.
+
+### The report
+
+The job writes `dminSelect_report.txt` and `dminSelect_report.json` in the
+folder, and it prints the report in the job log.
+
+```text
+Selection of the high-resolution limit
+Folder: /path/to/xtal/xtal_1_dminFind
+
+Criteria (interpreted by the model llama3.1:8b from: I over sigma of at least 2 in the outer shell):
+  1. I/sd(I) >= 2 in the outer shell
+
+The statistics are for the outer shell, except Mult, which is for all data.
+Test(A)  Dmin(A)  Status   CC(1/2)  I/sd(I)    Rmeas  Compl(%)    Mult  Criteria
+2.00     2.00     ok         0.932      5.8    0.412      99.8     6.5  all met
+1.90     1.90     ok         0.884      4.1    0.561      99.7     6.5  all met
+1.80     1.80     ok         0.791      2.8    0.790      99.7     6.5  all met
+1.70     1.70     ok         0.612      1.7    1.184      99.5     6.4  fails I/sd(I)
+1.60     1.60     ok         0.341      0.9    1.920      98.9     6.4  fails I/sd(I)
+1.50     1.50     ok         0.118      0.4    3.310      97.2     6.3  fails I/sd(I)
+
+Result: 1.80 A. This is the highest resolution tested that meets every criterion.
+```
+
+The numbers in this report are invented to show the layout.
+
+With the same invented data, the three common criteria give three different
+limits, which is why the choice is left to you.
+
+| Criterion                              | Selected limit |
+|:---------------------------------------|:---------------|
+| CC(1/2) of at least 0.30               | 1.60 A         |
+| I/sigma(I) of at least 1.5             | 1.70 A         |
+| I/sigma(I) of at least 2.0             | 1.80 A         |
+
+### Check the interpretation
+
+The first lines of the report state the criteria as they were applied. Read
+them every time. If the model misread your words, the selection answers a
+question that you did not ask. Restate the criteria, or use the structured
+form, which is read without the model.
+
+### The structured form
+
+```bash
+sbatch oneRunDminSelect.sh /path/to/xtal/xtal_1_dminFind llama3.1:8b 'cc_half >= 0.30, i_over_sigma >= 1.5'
+```
+
+| Statistic       | Meaning                  | A bare threshold means |
+|:----------------|:-------------------------|:-----------------------|
+| `cc_half`       | CC(1/2)                  | at least               |
+| `i_over_sigma`  | Mean I/sigma(I)          | at least               |
+| `completeness`  | Completeness in percent  | at least               |
+| `multiplicity`  | Multiplicity             | at least               |
+| `rmeas`         | Rmeas                    | at most                |
+| `rpim`          | Rpim                     | at most                |
+| `rmerge`        | Rmerge                   | at most                |
+
+- Separate the criteria with commas or with the word `and`.
+- The operators are `>=`, `<=`, `>`, `<`, and `=`.
+- Each criterion refers to the outer shell. Add `(overall)` or `(inner)` to
+  refer to all data or to the inner shell.
+- Common spellings are understood, such as `CC1/2`, `CC_{1/2}`, `I/sig`, and
+  `I/sigma(I)`.
+
+Structured criteria need neither a model nor a job. You can run the program
+on a login node in a second.
+
+```bash
+python3 ~/autoxds-slurm/skills/dmin-select/dmin_select.py /path/to/xtal/xtal_1_dminFind --criteria 'i_over_sigma >= 2.0'
+```
+
+### Settings
+
+Pass these with `sbatch --export=ALL,NAME=value`.
+
+| Variable        | Description                                                | Default            |
+|:----------------|:-----------------------------------------------------------|:-------------------|
+| `OLLAMA_MODULE` | Module that supplies Ollama                                | `ollama`           |
+| `OLLAMA_MODELS` | Directory that holds the models                            | set by the module  |
+| `AUTOXDS_SLURM` | Directory of this repository                               | `~/autoxds-slurm`  |
+| `COMMENTARY`    | Set to `no` to skip the commentary                         | `yes`              |
+| `PULL`          | Set to `yes` to download a missing model from the compute node | `no`           |
+
+### Notes on the selection
+
+- The model must be installed before the job runs. When it is missing, the
+  job lists the installed models and stops.
+- A small model is enough, because its task is a short piece of text.
+- The selection is among the limits that were tested. For a finer answer,
+  repeat the search with a smaller increment around the selected limit.
+- When the selected limit is the highest resolution in the search, the
+  report says that the true limit may lie beyond it.
+- The report also shows the limits that AIMLESS itself estimated, for
+  comparison.
+
 ## Which method to use
 
 | Situation                                              | Method                        |
@@ -328,6 +480,7 @@ directory itself gains no `<stem>_<run>_xds` directory.
 | You know the range, and want every limit in it         | `oneRunDminFind.sh`           |
 | The cluster is busy and nodes are scarce               | Iterative, or set `MAXPAR`    |
 | You want one table that compares all of the tests      | `oneRunDminFind.sh`           |
+| You prefer I/sigma, or several criteria, to CC(1/2)    | `oneRunDminFind.sh`, then `oneRunDminSelect.sh` |
 
 A search of 6 limits takes about as long as one run with `oneRunDminFind.sh`
 and 6 times as long with the iterative method.

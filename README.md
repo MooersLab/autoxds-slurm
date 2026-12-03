@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.4.2&color=brightcolor)
+![Version](https://img.shields.io/static/v1?label=autoxds-slurm&message=0.5.0&color=brightcolor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Bash](https://img.shields.io/badge/Bash-4.0+-4EAA25.svg)](https://www.gnu.org/software/bash/)
 
@@ -20,6 +20,9 @@ processing that are not available at SSRL.
 - Find the high-resolution limit of a run with a job array that tests a
   series of limits and tabulates the outer-shell statistics
   (`oneRunDminFind.sh`).
+- Choose the limit from that search with your own criteria, such as a
+  CC(1/2) of 0.30 or an I/sigma of 1.5 or 2.0, stated in plain English and
+  read by a local language model through Ollama (`oneRunDminSelect.sh`).
 - Process N runs in series and merge after each added run, which gives a
   cumulative series of merged data sets (`cumulativeNruns.sh`).
 - Process N runs in parallel as a SLURM job array and merge once when every
@@ -61,6 +64,9 @@ processing that are not available at SSRL.
   for examining the results of resolution tests.
 - Diffraction images named `<stem>_<run>_<image number>.cbf`, for example
   `xtal_1_00001.cbf` for the first image of run 1.
+- Python 3 and [Ollama](https://ollama.com/) with at least one model. These
+  are needed only to choose the resolution limit with `oneRunDminSelect.sh`.
+  Python 3 alone suffices when the criteria are in the structured form.
 - Python 3 with the `graphviz` package and the Graphviz program `dot`. These
   are needed only to redraw the flowcharts.
 
@@ -71,7 +77,7 @@ Clone the repository on the cluster and make the scripts executable.
 ```bash
 git clone https://github.com/MooersLab/autoxds-slurm.git
 cd autoxds-slurm
-chmod +x cumulativeNruns.sh parallelNruns.sh oneRunDminFind.sh
+chmod +x cumulativeNruns.sh parallelNruns.sh oneRunDminFind.sh oneRunDminSelect.sh
 ```
 
 Add the directory to your `PATH` if you want to run the scripts from the
@@ -139,6 +145,7 @@ directly on a login node.
 | `examples/oneRunSADCL.sh`             | One run of SAD data, settings on the command line    | `sbatch`        |
 | `examples/oneRunSAD2structureCL.sh`   | One run of SAD data and structure solution, settings on the command line | `sbatch` |
 | `oneRunDminFind.sh`                   | Search for the high-resolution limit of one run      | Run directly    |
+| `oneRunDminSelect.sh`                 | Choose the limit from that search with your criteria | `sbatch`        |
 | `cumulativeNruns.sh`                  | N runs in series with a merge after each run         | `sbatch`        |
 | `parallelNruns.sh`                    | N runs in parallel with one merge or a merge series  | Run directly    |
 
@@ -460,6 +467,83 @@ whose outer shell has a CC(1/2) of at least 0.30.
 The numbers in this table are invented to show the layout. The suggestion
 uses CC(1/2) alone, so read the other columns before you accept it.
 
+#### Choose the limit with your own criteria
+
+The suggestion above rests on a CC(1/2) of 0.30, which is one convention
+among several. Other crystallographers require a mean I/sigma(I) of 1.5 or
+2.0 in the outer shell, alone or together with CC(1/2). `oneRunDminSelect.sh`
+applies the criteria that you state to the results of the search, and it
+selects the test that meets all of them at the highest resolution.
+
+```text
+sbatch oneRunDminSelect.sh folder model criteria
+```
+
+Give it the folder that `oneRunDminFind.sh` wrote, the name of an Ollama
+model, and your criteria in plain English.
+
+```bash
+sbatch oneRunDminSelect.sh /path/to/xtal/xtal_1_dminFind llama3.1:8b 'CC half at least 0.3 and I over sigma at least 1.5'
+```
+
+The job loads the Ollama module, starts a private Ollama server on the node,
+and runs the `dmin-select` skill in `skills/dmin-select`. The work is divided
+so that the model cannot change a number.
+
+| Step                                             | Done by                         |
+|:-------------------------------------------------|:--------------------------------|
+| Turn your words into structured criteria         | The model                       |
+| Check that the criteria are valid, and print them | The program `dmin_select.py`   |
+| Read the tables, compare, and select             | The program `dmin_select.py`    |
+| Write a short commentary                         | The model                       |
+| Discard a commentary with a number that is not in the data | The program `dmin_select.py` |
+
+The report is written to `dminSelect_report.txt` in the folder.
+
+```text
+Criteria (interpreted by the model llama3.1:8b from: CC half at least 0.3 and I over sigma at least 1.5):
+  1. CC(1/2) >= 0.3 in the outer shell
+  2. I/sd(I) >= 1.5 in the outer shell
+
+Test(A)  Dmin(A)  Status   CC(1/2)  I/sd(I)    Rmeas  Compl(%)    Mult  Criteria
+2.00     2.00     ok         0.932      5.8    0.412      99.8     6.5  all met
+1.80     1.80     ok         0.791      2.8    0.790      99.7     6.5  all met
+1.70     1.70     ok         0.612      1.7    1.184      99.5     6.4  all met
+1.60     1.60     ok         0.341      0.9    1.920      98.9     6.4  fails I/sd(I)
+1.50     1.50     ok         0.118      0.4    3.310      97.2     6.3  fails CC(1/2), I/sd(I)
+
+Result: 1.70 A. This is the highest resolution tested that meets every criterion.
+```
+
+The numbers in this report are invented to show the layout. Always read the
+first lines of the report, which state the criteria as they were applied. If
+the model misread your words, restate them or use the structured form.
+
+The structured form needs no model, no Ollama, and no job. Run the program
+directly on a login node.
+
+```bash
+python3 skills/dmin-select/dmin_select.py /path/to/xtal/xtal_1_dminFind --criteria 'cc_half >= 0.30, i_over_sigma >= 1.5'
+```
+
+| Statistic       | Meaning                       | Example                  |
+|:----------------|:------------------------------|:-------------------------|
+| `cc_half`       | CC(1/2)                       | `cc_half >= 0.30`        |
+| `i_over_sigma`  | Mean I/sigma(I)               | `i_over_sigma >= 2.0`    |
+| `completeness`  | Completeness in percent       | `completeness >= 95`     |
+| `multiplicity`  | Multiplicity                  | `multiplicity >= 3`      |
+| `rmeas`, `rpim`, `rmerge` | R factors           | `rpim <= 0.5`            |
+
+Each criterion refers to the outer shell unless you add `(overall)` or
+`(inner)`. When no test meets every criterion, no limit is selected. The
+report then names the test that misses by the least, and the job ends with a
+failed status.
+
+The model must already be installed where Ollama looks for models. The job
+lists the installed models when the one you asked for is missing.
+
+#### Search by hand
+
 You can also search by hand, one limit at a time, with
 `examples/oneRunCL.sh` and the `summary-rename-dir` function from
 [aimless-summary-table-extraction](https://github.com/MooersLab/aimless-summary-table-extraction).
@@ -470,8 +554,9 @@ sbatch --wait ~/autoxds-slurm/examples/oneRunCL.sh xtal 1.80 198 '114.10 114.10 
 summary-rename-dir xtal 1 1.80A
 ```
 
-[docs/resolution-limit.md](docs/resolution-limit.md) covers both methods in
-full, with the guides for judging the outer shell.
+[docs/resolution-limit.md](docs/resolution-limit.md) covers the search, the
+selection, and the search by hand in full, with the guides for judging the
+outer shell.
 
 ### 5. Merge after each run with cumulativeNruns.sh
 
@@ -689,6 +774,9 @@ failed status so that `sacct` draws your attention to it. Look in
 | `module load ... failed`                              | The module is not installed under that name. Run `module avail` with `XDS`, `durin`, or `ccp4`, and set `XDS_MODULE`, `DURIN_MODULE`, or `CCP4_MODULE`. |
 | `the module command was not found`                    | The job could not find the module system. Put XDS and CCP4 on your `PATH`, and set the three module variables to empty strings. |
 | `cannot find shelxc shelxd shelxe`                    | They come with the CCP4 module. Check `CCP4_MODULE`, or set `SHELX_BIN` to their directory.  |
+| `the model ... is not installed`                      | Ollama has no copy of that model. Choose one from the list that the job prints, or download the model first. |
+| `could not turn the criteria into the structured form` | The model did not understand your criteria. Restate them, or write them as `cc_half >= 0.30, i_over_sigma >= 1.5`. |
+| `The commentary of the model was discarded`           | The model wrote a number that is not in the data. The selection is unaffected.               |
 | `FRIEDEL must be true or false`                       | The `FRIEDEL` setting has another value. Set it to `true` or `false`.                         |
 | `run this script directly ... not with sbatch`        | `parallelNruns.sh` was submitted with `sbatch`. Run it on a login node.                       |
 
@@ -696,8 +784,9 @@ failed status so that `sacct` draws your attention to it. Look in
 
 The test suite checks the logic of every script without SLURM, XDS, CCP4, or
 SHELX. Small stand-in programs replace `sbatch`, `module`, `autoxds`,
-`multiscale`, `mtzdmp`, `solve_structure_lite`, and the SHELX programs, so
-the tests run in a few seconds on a laptop or a login node.
+`multiscale`, `mtzdmp`, `solve_structure_lite`, the SHELX programs, and the
+Ollama server, so the tests run in well under a minute on a laptop or a login
+node. The tests need Python 3.
 
 ```bash
 bash tests/run_tests.sh
@@ -713,7 +802,7 @@ The last line reports the totals, and the exit status is 0 only when every
 test passes.
 
 ```text
-177 passed, 0 failed
+247 passed, 0 failed
 ```
 
 The tests cover these behaviors.
@@ -731,6 +820,9 @@ The tests cover these behaviors.
 | Single-run scripts  | Syntax of all six, the `autoxds` call, `LAST`, `-friedel false` for SAD, and the bad-argument checks |
 | Structure solution  | The call to `solve_structure_lite`, the optional number of tries, and the skip when `autoxds` fails |
 | Resolution search   | The lists of limits for a count and for a size, the directory and file names, the table, and the suggested limit |
+| Selection of the limit | The rule for CC(1/2), I/sigma, and combined criteria, the spellings that are understood, failed tests, and the case where no test passes |
+| Language model      | Interpretation of plain English, rejection of invalid replies, and the discarding of a commentary with an invented number |
+| Selection job       | The Ollama module, the private server and its shutdown, a missing model, and the joining of split arguments |
 | Exit codes          | Status 0 for success, 1 for a problem during processing, 2 for a usage error       |
 
 The table parsing in `oneRunDminFind.sh` was checked against the summary
@@ -746,7 +838,11 @@ with those from the beamline.
   exit code, and it states the screening rules in full.
 - [docs/resolution-limit.md](docs/resolution-limit.md) shows how to find the
   high-resolution limit, first by iterating with `oneRunCL.sh` and
-  `summary-rename-dir`, and then with `oneRunDminFind.sh`.
+  `summary-rename-dir`, then with `oneRunDminFind.sh`, and how to choose the
+  limit with your own criteria with `oneRunDminSelect.sh`.
+- [skills/dmin-select/SKILL.md](skills/dmin-select/SKILL.md) is the skill
+  that the language model follows. It states how criteria are interpreted and
+  how the selection is made.
 - The comment block at the top of each script summarizes its usage.
 - The flowcharts are drawn by the Python scripts in `img`. Redraw them after
   a change with the following commands.
@@ -796,6 +892,7 @@ file for details.
 | 0.4.0   | XDS is loaded with module load XDS/20260616. Added oneRunDminFind.sh, the structure-solution example, the command-line variants of the single-run examples, and docs/resolution-limit.md. Renamed the example job files from .sbatch to .sh. | 2026 December 03 |
 | 0.4.1   | CCP4 is loaded with module load ccp4/9.0.005, which also supplies the SHELX programs. Added CCP4_MODULE. | 2026 December 03 |
 | 0.4.2   | Durin is loaded with module load durin/2026.08-GCCcore-14.3.0. Added DURIN_MODULE. | 2026 December 03 |
+| 0.5.0   | Added the dmin-select skill and oneRunDminSelect.sh, which choose the resolution limit from a search with the criteria of the user, read by a local model through Ollama. | 2026 December 03 |
 
 ## Sources of funding
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
-# Tests for cumulativeNruns.sh, parallelNruns.sh, oneRunDminFind.sh, and the
-# single-run scripts in examples.
+# Tests for cumulativeNruns.sh, parallelNruns.sh, oneRunDminFind.sh,
+# oneRunDminSelect.sh, the dmin-select skill, and the single-run scripts in
+# examples.
 #
 # The tests need neither SLURM, XDS, nor CCP4. Small stand-in programs
 # replace sbatch, module, autoxds, multiscale, mtzdmp, solve_structure_lite,
-# and the SHELX programs, so the tests check the logic of the scripts: the
+# the SHELX programs, and the Ollama server, so the tests check the logic of the scripts: the
 # argument checks, the calls that they make, the screening of the runs, and
 # the exit codes.
 #
@@ -24,6 +25,8 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 CUMULATIVE="$repo/cumulativeNruns.sh"
 PARALLEL="$repo/parallelNruns.sh"
 DMINFIND="$repo/oneRunDminFind.sh"
+DMINSELECT="$repo/oneRunDminSelect.sh"
+SELECT="$repo/skills/dmin-select/dmin_select.py"
 EXAMPLES="$repo/examples"
 CELL='114.10 114.10 114.10 90.00 90.00 90.00'
 
@@ -81,6 +84,8 @@ echo truncate > "${root}_xds/${root}_truncate.mtz"
 # A summary table in which CC(1/2) of the outer shell falls as the
 # high-resolution limit is extended: 0.60 at 2.00 A and 0.10 at 1.50 A.
 cc=$(awk -v h="$highres" 'BEGIN { printf "%.3f", h - 1.40 }')
+# Mean I/sd(I) of the outer shell falls too: 6.0 at 2.00 A and 1.0 at 1.50 A.
+isig=$(awk -v h="$highres" 'BEGIN { printf "%.1f", (h - 1.40) * 10 }')
 cat > "${root}_xds/${root}_aimless.log" <<LOG
 Lines before the summary table.
 <!--SUMMARY_BEGIN--> \$TEXT:Result: \$\$ \$\$
@@ -93,7 +98,7 @@ High resolution limit                       $highres      8.22      $highres
 Rmerge  (within I+/I-)                     0.056     0.030     0.812
 Rmeas (within I+/I-)                       0.060     0.032     0.870
 Rmeas (all I+ & I-)                        0.064     0.031     0.901
-Mean((I)/sd(I))                             15.2      45.1       2.1
+Mean((I)/sd(I))                             15.2      45.1       $isig
 Mn(I) half-set correlation CC(1/2)         0.999     0.999     $cc
 Completeness                               99.9      99.8     98.7
 Multiplicity                                6.5       6.2       6.6
@@ -144,6 +149,75 @@ for program in shelxc shelxd shelxe; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$work/bin/$program"
 done
 
+# ollama: a stand-in for the Ollama program. "ollama serve" starts a small
+# web server that answers like the real one. The reply to a request for JSON
+# is STUB_CRITERIA_JSON, and the reply to any other request is STUB_COMMENTARY.
+cat > "$work/bin/ollama" <<'STUB'
+#!/usr/bin/env python3
+import json
+import os
+import sys
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+host = os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
+log = os.environ["CALL_LOG"]
+models = os.environ.get("STUB_MODELS", "llama3.1:8b").split()
+command = sys.argv[1] if len(sys.argv) > 1 else ""
+
+
+def record(text):
+    with open(log, "a") as handle:
+        handle.write(text + "\n")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, data):
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply({"models": [{"name": name} for name in models]})
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        wants_json = request.get("format") == "json"
+        record("OLLAMA generate model=%s json=%s skill=%s" % (
+            request.get("model"), wants_json,
+            "Select the high-resolution limit" in request.get("prompt", "")))
+        if wants_json:
+            text = os.environ.get(
+                "STUB_CRITERIA_JSON",
+                '{"criteria": [{"statistic": "cc_half", "operator": ">=", "value": 0.3, '
+                '"shell": "outer"}, {"statistic": "i_over_sigma", "operator": ">=", '
+                '"value": 1.5}]}')
+        else:
+            text = os.environ.get("STUB_COMMENTARY",
+                                  "The limit of 1.70 A was selected by the program.")
+        self.reply({"response": text})
+
+
+if command == "serve":
+    record("OLLAMA serve")
+    name, port = host.split(":")
+    HTTPServer((name, int(port)), Handler).serve_forever()
+elif command == "list":
+    urllib.request.urlopen("http://%s/api/tags" % host, timeout=2).read()
+    print(" ".join(models))
+elif command == "show":
+    sys.exit(0 if sys.argv[2] in models else 1)
+elif command == "pull":
+    record("OLLAMA pull %s" % sys.argv[2])
+    sys.exit(0 if os.environ.get("STUB_PULL_OK") else 1)
+STUB
+
 cat > "$work/bin/sbatch" <<'STUB'
 #!/usr/bin/env bash
 echo "SBATCH mode=${PNR_MODE:-} friedel=${PNR_FRIEDEL:-} cell=${PNR_CELL:-} $*" >> "$CALL_LOG"
@@ -163,7 +237,7 @@ export CALL_LOG="$work/calls.log"
 module() {
   echo "MODULE $*" >> "$CALL_LOG"
   case "${2:-}" in
-    XDS/missing|durin/missing|ccp4/missing) return 1 ;;
+    XDS/missing|durin/missing|ccp4/missing|ollama/missing) return 1 ;;
   esac
 }
 export -f module
@@ -183,7 +257,8 @@ fresh_data() {
   : > "$CALL_LOG"
   unset FAIL_RUNS ODD_RUNS PNR_MODE SLURM_JOB_ID SLURM_ARRAY_TASK_ID MAXPAR FRIEDEL PNR_FRIEDEL
   unset MERGE_EVERY MERGE_MAXPAR MERGEDIR MERGE_TIME XDS_MODULE DURIN_MODULE CCP4_MODULE LAST
-  unset FAIL_LIMITS SOLVE_FAILS DMF_MODE CC_MIN OUTDIR
+  unset FAIL_LIMITS SOLVE_FAILS DMF_MODE CC_MIN OUTDIR OLLAMA_MODULE OLLAMA_HOST
+  unset STUB_CRITERIA_JSON STUB_COMMENTARY STUB_MODELS STUB_PULL_OK PULL COMMENTARY
 }
 
 # run_it COMMAND...: run a command, keep its output and exit status.
@@ -738,7 +813,7 @@ export DMF_MODE=summary
 run_it bash "$DMINFIND"
 check "the table is written" test -s "$dmf/dminFind_summary.txt"
 check "the table reports CC(1/2) of the outer shell" out_has "^1.80 .* ok .* 0.400 "
-check "the table reports the other outer-shell statistics" out_has "^2.00 *ok *0.901 *2.1 *0.600 *98.7 *6.5 "
+check "the table reports the other outer-shell statistics" out_has "^2.00 *ok *0.901 *6.0 *0.600 *98.7 *6.5 "
 check "the table reports the AIMLESS estimate of the limit" out_has "^2.00 .* 1.71A$"
 check "a failed test is marked in the table" out_has "^1.60 *failed "
 check "the suggested limit has a CC(1/2) of at least 0.30" out_has "Suggested limit: 1.70 A"
@@ -774,6 +849,270 @@ done
 export DMF_MODE=summary
 run_it bash "$DMINFIND"
 check "no suggestion is made when every outer shell is too weak" out_has "No test has a CC(1/2) of at least 0.30"
+
+# ---------------------------------------------------------------------------
+# The dmin-select skill
+# ---------------------------------------------------------------------------
+echo
+echo "dmin-select skill"
+
+# make_search: fill a dminFind folder with six tests from 2.00 to 1.50 A.
+# In the stand-in data, CC(1/2) of the outer shell is 0.60, 0.50, 0.40, 0.30,
+# 0.20, and 0.10, and I/sd(I) is 6.0, 5.0, 4.0, 3.0, 2.0, and 1.0.
+make_search() {
+  fresh_data 1
+  set_dmf
+  if [ -n "${1:-}" ]; then
+    export FAIL_LIMITS="$1"
+  fi
+  local task
+  for task in 1 2 3 4 5 6; do
+    DMF_MODE=array SLURM_ARRAY_TASK_ID=$task bash "$DMINFIND" > /dev/null 2>&1
+  done
+  unset DMF_MODE SLURM_ARRAY_TASK_ID FAIL_LIMITS
+  : > "$CALL_LOG"
+}
+
+run_it python3 -m py_compile "$SELECT"
+check "dmin_select.py compiles" status_is 0
+check "SKILL.md has a name and a description" bash -c "head -4 '$repo/skills/dmin-select/SKILL.md' | grep -q '^name: dmin-select' && head -4 '$repo/skills/dmin-select/SKILL.md' | grep -q '^description: '"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 0.30"
+check "CC(1/2) >= 0.30 selects 1.70 A" out_has "^Result: 1.70 A"
+check "a selection that meets the criteria exits with status 0" status_is 0
+check "the report file is written" test -s "$dmf/dminSelect_report.txt"
+check "the JSON file names the selected limit" bash -c "grep -q '\"selected_limit\": \"1.70\"' '$dmf/dminSelect_report.json'"
+check "the criteria are printed as they were applied" out_has "1. CC(1/2) >= 0.3 in the outer shell"
+check "the table marks the tests that fail" out_has "^1.60 .* fails CC(1/2)$"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "i_over_sigma >= 2.0"
+check "I/sigma >= 2.0 selects 1.60 A" out_has "^Result: 1.60 A"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "I/sig = 1.5"
+check "a bare threshold for I/sigma means at least" out_has "^Result: 1.60 A"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "CC_{1/2} = 0.30"
+check "the spelling CC_{1/2} is understood" out_has "^Result: 1.70 A"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 0.30, i_over_sigma >= 3.5"
+check "two criteria must both be met" out_has "^Result: 1.80 A"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "i/sigma >= 2 and completeness >= 99 (overall)"
+check "a criterion can name the data overall" out_has "2. Compl(%) >= 99 in the data overall"
+check "the word and separates two criteria" out_has "^Result: 1.60 A"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "rmeas <= 0.5"
+check "a criterion on an R factor uses at most" out_has "^Result: no test meets every criterion"
+
+make_search
+run_it python3 "$SELECT" "$dmf"
+check "the default criterion is CC(1/2) >= 0.30" out_has "^Result: 1.70 A"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 0.05"
+check "the highest resolution in the search is selected when it passes" out_has "^Result: 1.50 A"
+check "the report warns that the true limit may lie beyond the search" out_has "true limit may lie beyond"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 0.90"
+check "no limit is selected when no test passes" out_has "^Result: no test meets every criterion"
+check "the closest test is named" out_has "^Closest: 2.00 A"
+check "the report advises a search at lower resolution" out_has "Repeat the search at lower resolution"
+check "a search with no passing test exits with status 1" status_is 1
+
+make_search "1.70"
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 0.30"
+check "a failed test is never selected" out_has "^Result: 1.80 A"
+check "a failed test is listed as failed" out_has "^1.70 .* failed "
+
+# A folder that holds only the subfolders, without the summary files.
+make_search
+mkdir -p "$work/logs_only"
+cp -r "$dmf"/xtal_1_*A_xds "$work/logs_only/"
+run_it python3 "$SELECT" "$work/logs_only" --criteria "cc_half >= 0.30"
+check "the AIMLESS logs in the subfolders are read when there are no summary files" out_has "^Result: 1.70 A"
+
+make_search
+cp -r "$dmf/xtal_1_1.50A_xds" "$dmf/xtal_1_1.40A_xds_old"
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 0.05"
+check "folders that end in _old are ignored" out_has "^Result: 1.50 A"
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "wilson_b > 3"
+check "an unknown statistic without a model is a usage error" status_is 2
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "keep the signal strong"
+check "plain English without a model is a usage error" status_is 2
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 1.5"
+check "a threshold outside the sensible range is a usage error" status_is 2
+
+run_it python3 "$SELECT" "$work/nowhere" --criteria "cc_half >= 0.30"
+check "a missing folder is a usage error" status_is 2
+
+mkdir -p "$work/empty"
+run_it python3 "$SELECT" "$work/empty" --criteria "cc_half >= 0.30"
+check "a folder without tests is a usage error" status_is 2
+
+# The tests below talk to the stand-in Ollama server.
+start_server() {
+  local port try
+  port="$(python3 -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()')"
+  export OLLAMA_HOST="127.0.0.1:$port"
+  ollama serve > /dev/null 2>&1 &
+  server=$!
+  for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    if ollama list > /dev/null 2>&1; then
+      break
+    fi
+    sleep 0.25
+  done
+  : > "$CALL_LOG"
+}
+stop_server() {
+  kill "$server" > /dev/null 2>&1
+  wait "$server" 2> /dev/null
+}
+
+make_search
+start_server
+run_it python3 "$SELECT" "$dmf" --criteria "CC half of 0.3 with I over sigma of one and a half" --model llama3.1:8b --ollama-host "http://$OLLAMA_HOST"
+stop_server
+check "plain English is interpreted through the model" out_has "interpreted by the model llama3.1:8b"
+check "the interpreted criteria are printed" out_has "2. I/sd(I) >= 1.5 in the outer shell"
+check "the program makes the selection from the interpreted criteria" out_has "^Result: 1.70 A"
+check "the skill is sent to the model" log_has "^OLLAMA generate model=llama3.1:8b json=True skill=True$"
+check "a commentary is requested" log_has "^OLLAMA generate model=llama3.1:8b json=False skill=True$"
+check "a commentary with known numbers is kept" out_has "^The limit of 1.70 A was selected by the program.$"
+check "the commentary is labeled as the work of the model" out_has "the selection above was made by the program, not by the model"
+
+make_search
+export STUB_COMMENTARY="The limit of 1.37 A is better."
+start_server
+run_it python3 "$SELECT" "$dmf" --criteria "CC half of 0.3" --model llama3.1:8b --ollama-host "http://$OLLAMA_HOST"
+stop_server
+check "a commentary with an invented number is discarded" out_has "commentary of the model was discarded"
+check "the invented number does not reach the report" bash -c "! grep -q 'is better' '$dmf/dminSelect_report.txt'"
+check "the selection is unaffected by the commentary" out_has "^Result: 1.70 A"
+
+make_search
+start_server
+run_it python3 "$SELECT" "$dmf" --criteria "CC half of 0.3" --model llama3.1:8b --ollama-host "http://$OLLAMA_HOST" --no-commentary
+stop_server
+check "the commentary can be switched off" log_count_is "^OLLAMA generate" 1
+
+make_search
+start_server
+run_it python3 "$SELECT" "$dmf" --criteria "cc_half >= 0.30" --model llama3.1:8b --ollama-host "http://$OLLAMA_HOST"
+stop_server
+check "structured criteria are not sent to the model for interpretation" log_lacks "json=True"
+
+make_search
+export STUB_CRITERIA_JSON="this is not JSON"
+start_server
+run_it python3 "$SELECT" "$dmf" --criteria "CC half of 0.3" --model llama3.1:8b --ollama-host "http://$OLLAMA_HOST"
+stop_server
+check "a reply that is not JSON is a usage error" status_is 2
+check "the model is asked twice before giving up" log_count_is "json=True" 2
+
+make_search
+export STUB_CRITERIA_JSON='{"criteria": [{"statistic": "b_factor", "operator": ">=", "value": 3}]}'
+start_server
+run_it python3 "$SELECT" "$dmf" --criteria "B factor above 3" --model llama3.1:8b --ollama-host "http://$OLLAMA_HOST"
+stop_server
+check "a statistic that the model invents is rejected" status_is 2
+
+make_search
+export STUB_CRITERIA_JSON='{"criteria": [{"statistic": "cc_half", "operator": ">=", "value": 30}]}'
+start_server
+run_it python3 "$SELECT" "$dmf" --criteria "CC half of 30 percent" --model llama3.1:8b --ollama-host "http://$OLLAMA_HOST"
+stop_server
+check "a threshold from the model outside the sensible range is rejected" status_is 2
+
+make_search
+run_it python3 "$SELECT" "$dmf" --criteria "CC half of 0.3" --model llama3.1:8b --ollama-host "http://127.0.0.1:9"
+check "a server that does not answer is a usage error" status_is 2
+
+# ---------------------------------------------------------------------------
+# oneRunDminSelect.sh
+# ---------------------------------------------------------------------------
+echo
+echo "oneRunDminSelect.sh"
+export AUTOXDS_SLURM="$repo"
+
+run_it bash -n "$DMINSELECT"
+check "oneRunDminSelect.sh has valid syntax" status_is 0
+
+make_search
+run_it bash "$DMINSELECT" "$dmf" llama3.1:8b
+check "rejects too few arguments" status_is 2
+
+make_search
+run_it bash "$DMINSELECT" "$work/nowhere" llama3.1:8b "cc_half >= 0.30"
+check "reports a missing folder" status_is 1
+
+make_search
+run_it bash "$DMINSELECT" "$dmf" llama3.1:8b "CC half of 0.3 with I over sigma of one and a half"
+check "the job exits with status 0" status_is 0
+check "the Ollama module is loaded" log_has "^MODULE load ollama$"
+check "a private server is started" log_has "^OLLAMA serve$"
+check "the requested model is used" log_has "^OLLAMA generate model=llama3.1:8b "
+check "the selection is reported" out_has "^Result: 1.70 A"
+check "the report is written in the folder" test -s "$dmf/dminSelect_report.txt"
+server_pid="$(echo "$out" | sed -n 's/.*(process \([0-9]*\)).*/\1/p')"
+check "the job reports the process number of the server" test -n "$server_pid"
+check "the server is stopped when the job ends" bash -c "! kill -0 ${server_pid:-1} 2> /dev/null"
+
+make_search
+run_it bash "$DMINSELECT" "$dmf" llama3.1:8b i_over_sigma '>=' 2.0
+check "criteria that arrive as separate words are joined" out_has "^Result: 1.60 A"
+
+make_search
+export OLLAMA_MODULE=ollama/0.9.9
+run_it bash "$DMINSELECT" "$dmf" llama3.1:8b "cc_half >= 0.30"
+check "OLLAMA_MODULE selects another version" log_has "^MODULE load ollama/0.9.9$"
+
+make_search
+export OLLAMA_MODULE=ollama/missing
+run_it bash "$DMINSELECT" "$dmf" llama3.1:8b "cc_half >= 0.30"
+check "a module that fails to load stops the job" status_is 1
+check "no server is started after a failed module load" log_lacks "^OLLAMA serve"
+
+make_search
+run_it bash "$DMINSELECT" "$dmf" mistral:7b "cc_half >= 0.30"
+check "a model that is not installed stops the job" status_is 1
+check "the installed models are listed" out_has "llama3.1:8b"
+check "a missing model is not downloaded by default" log_lacks "^OLLAMA pull"
+
+make_search
+export PULL=yes
+run_it bash "$DMINSELECT" "$dmf" mistral:7b "cc_half >= 0.30"
+check "PULL=yes tries to download a missing model" log_has "^OLLAMA pull mistral:7b$"
+check "a failed download stops the job" status_is 1
+
+make_search
+export COMMENTARY=no
+run_it bash "$DMINSELECT" "$dmf" llama3.1:8b "CC half of 0.3"
+check "COMMENTARY=no skips the commentary" log_count_is "^OLLAMA generate" 1
+
+make_search
+run_it bash "$DMINSELECT" "$dmf" llama3.1:8b "cc_half >= 0.90"
+check "the job exits with status 1 when no test meets the criteria" status_is 1
+
+unset AUTOXDS_SLURM
 
 # ---------------------------------------------------------------------------
 echo
