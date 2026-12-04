@@ -478,7 +478,8 @@ language model is involved.
 
 Each of the three examples comes in two forms. The plain form reads its
 settings from variables at the top of the file. The form whose name ends in
-`CL` reads them from the command line. All six are submitted with `sbatch`.
+`CL` reads them from the command line. A seventh script, `oneRunImageOnly.sh`,
+takes only the name of the first image. All seven are submitted with `sbatch`.
 
 | Script                      | Bijvoet pairs | Structure solution | Settings     |
 |:----------------------------|:--------------|:-------------------|:-------------|
@@ -488,6 +489,7 @@ settings from variables at the top of the file. The form whose name ends in
 | `oneRunCL.sh`               | Merged        | No                 | Command line |
 | `oneRunSADCL.sh`            | Separate      | No                 | Command line |
 | `oneRunSAD2structureCL.sh`  | Separate      | Yes                | Command line |
+| `oneRunImageOnly.sh`        | Default of `autoxds` | No          | None, apart from the image name |
 
 ### Synopsis
 
@@ -495,6 +497,7 @@ settings from variables at the top of the file. The form whose name ends in
 sbatch oneRunCL.sh stem highres symm cell imagedir run
 sbatch oneRunSADCL.sh stem highres symm cell imagedir run
 sbatch oneRunSAD2structureCL.sh stem highres symm cell imagedir run anomatom natom [ntry]
+sbatch oneRunImageOnly.sh firstimage
 ```
 
 The first six arguments are those of the multi-run scripts, with the run
@@ -506,6 +509,7 @@ number in place of the number of runs.
 | `anomatom` | Symbol of the anomalous scatterer, for example `Se` or `S`.  |
 | `natom`    | Number of anomalous scatterers to find, a positive integer.  |
 | `ntry`     | Number of SHELXD tries. Optional, with a default of 50.      |
+| `firstimage` | Name of the first image of the run, as an absolute path or a path relative to the directory of submission. For `oneRunImageOnly.sh` only. |
 
 The plain forms hold the same values in the variables `STEM`, `RUN`,
 `HIGHRES`, `SYMM`, `CELL`, `IMAGEDIR`, `LAST`, `ANOMATOM`, `NATOM`, and
@@ -540,6 +544,22 @@ The two structure-solution scripts continue with these steps.
    with the options `-anomatom`, `-natom`, and `-ntry`. The cell and the
    space group are read from the MTZ file.
 6. They exit with status 1 when SHELXD writes no `<stem>_<run>_fa.pdb`.
+
+`oneRunImageOnly.sh` differs in these ways.
+
+- It takes exactly one argument. Any other count is a usage error with
+  status 2.
+- It exits with status 1 when the image does not exist.
+- It changes to the directory of the image and runs `autoxds` with the image
+  name and no option, apart from `-last` when `LAST` is set. The space
+  group, the cell, the resolution limit, and the treatment of the Bijvoet
+  pairs are the defaults of `autoxds`.
+- It takes the name of the output directory from the image name by removing
+  the extension and the last field. Both `xtal_1_00001.cbf` and
+  `xtal_1_master.h5` give `xtal_1_xds`. An image name without an underscore
+  is a usage error with status 2.
+- It exits with status 1 when `<stem>_<run>_xds/<stem>_<run>_xds.mtz` is
+  missing.
 
 `autoxds` has its own option `-sad`, which calls `solve_structure_lite` with
 its defaults of sulfur and 8 sites. These scripts call `solve_structure_lite`

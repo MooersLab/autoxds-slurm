@@ -635,7 +635,7 @@ check "a parallelNruns.sh merge task loads the CCP4 module" log_has "^MODULE loa
 echo
 echo "examples"
 
-for script in oneRun oneRunSAD oneRunSAD2structure oneRunCL oneRunSADCL oneRunSAD2structureCL; do
+for script in oneRun oneRunSAD oneRunSAD2structure oneRunCL oneRunSADCL oneRunSAD2structureCL oneRunImageOnly; do
   run_it bash -n "$EXAMPLES/$script.sh"
   check "$script.sh has valid syntax" status_is 0
   run_it grep -q 'XDS_MODULE-XDS/20260616' "$EXAMPLES/$script.sh"
@@ -680,6 +680,45 @@ fresh_data 2
 export FAIL_RUNS="1"
 run_it bash "$EXAMPLES/oneRunCL.sh" xtal 1.80 198 "$CELL" "$work/data" 1
 check "oneRunCL.sh exits with status 1 when indexing fails" status_is 1
+
+fresh_data 2
+run_it bash "$EXAMPLES/oneRunImageOnly.sh" "$work/data/xtal_2_00001.cbf"
+check "oneRunImageOnly.sh exits with status 0" status_is 0
+check "oneRunImageOnly.sh passes only the image name to autoxds" log_has "^AUTOXDS xtal_2_00001.cbf$"
+check "oneRunImageOnly.sh loads the XDS module" log_has "^MODULE load XDS/20260616$"
+check "oneRunImageOnly.sh loads the Durin module" log_has "^MODULE load durin/2026.08-GCCcore-14.3.0$"
+check "oneRunImageOnly.sh loads the CCP4 module" log_has "^MODULE load ccp4/9.0.005$"
+
+fresh_data 2
+run_it bash -c "cd '$work/data' && bash '$EXAMPLES/oneRunImageOnly.sh' xtal_1_00001.cbf"
+check "oneRunImageOnly.sh accepts an image name without a path" log_has "^AUTOXDS xtal_1_00001.cbf$"
+
+fresh_data 2
+export LAST=900
+run_it bash "$EXAMPLES/oneRunImageOnly.sh" "$work/data/xtal_1_00001.cbf"
+check "oneRunImageOnly.sh passes LAST to autoxds as -last" log_has "^AUTOXDS xtal_1_00001.cbf -last 900$"
+
+fresh_data 2
+run_it bash "$EXAMPLES/oneRunImageOnly.sh"
+check "oneRunImageOnly.sh rejects a call without an argument" status_is 2
+
+fresh_data 2
+run_it bash "$EXAMPLES/oneRunImageOnly.sh" "$work/data/xtal_1_00001.cbf" 1.80
+check "oneRunImageOnly.sh rejects a second argument" status_is 2
+
+fresh_data 2
+run_it bash "$EXAMPLES/oneRunImageOnly.sh" "$work/data/xtal_5_00001.cbf"
+check "oneRunImageOnly.sh reports a missing first image" status_is 1
+
+fresh_data 2
+touch "$work/data/image.cbf"
+run_it bash "$EXAMPLES/oneRunImageOnly.sh" "$work/data/image.cbf"
+check "oneRunImageOnly.sh rejects an image name without a run field" status_is 2
+
+fresh_data 2
+export FAIL_RUNS="1"
+run_it bash "$EXAMPLES/oneRunImageOnly.sh" "$work/data/xtal_1_00001.cbf"
+check "oneRunImageOnly.sh exits with status 1 when indexing fails" status_is 1
 
 fresh_data 2
 run_it bash "$EXAMPLES/oneRunSADCL.sh" xtal 1.80 198 "$CELL" "$work/data" 1

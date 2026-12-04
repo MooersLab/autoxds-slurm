@@ -17,6 +17,8 @@ processing that are not available at SSRL.
 
 - Process one run from the command line, for native data, for SAD data, and
   for SAD data followed by structure solution with SHELX (`examples`).
+- Process one run from the name of its first image alone, for a first pass
+  on a new crystal (`examples/oneRunImageOnly.sh`).
 - Find the high-resolution limit of a run with a job array that tests a
   series of limits and tabulates the outer-shell statistics
   (`oneRunDminFind.sh`).
@@ -134,6 +136,13 @@ number in place of the number of runs.
 sbatch examples/oneRunCL.sh xtal 1.50 198 '114.10 114.10 114.10 90.00 90.00 90.00' /path/to/xtal 1
 ```
 
+`examples/oneRunImageOnly.sh` takes only the name of the first image and
+leaves every other choice to `autoxds`.
+
+```bash
+sbatch examples/oneRunImageOnly.sh /path/to/xtal/xtal_1_00001.cbf
+```
+
 `oneRunDminFind.sh` searches for the high-resolution limit of one run. Run it
 directly on a login node.
 
@@ -149,6 +158,7 @@ directly on a login node.
 | `examples/oneRunCL.sh`                | One run of native data, settings on the command line | `sbatch`        |
 | `examples/oneRunSADCL.sh`             | One run of SAD data, settings on the command line    | `sbatch`        |
 | `examples/oneRunSAD2structureCL.sh`   | One run of SAD data and structure solution, settings on the command line | `sbatch` |
+| `examples/oneRunImageOnly.sh`         | One run from the name of the first image alone       | `sbatch`        |
 | `oneRunDminFind.sh`                   | Search for the high-resolution limit of one run      | Run directly    |
 | `oneRunDminSelect.sh`                 | Choose the limit from that search with your criteria | `sbatch`        |
 | `cumulativeNruns.sh`                  | N runs in series with a merge after each run         | `sbatch`        |
@@ -355,6 +365,30 @@ with the statistics in `xtal_1_aimless.log`. The `seff` command reports the
 peak memory and the elapsed time. Use these two numbers to set the memory and
 time requests for the multi-run jobs. The job ends with a failed status when
 indexing, integration, or scaling fails.
+
+#### Start from the first image alone
+
+For a new crystal you may not know the space group, the cell, or the
+resolution limit. `examples/oneRunImageOnly.sh` takes the name of the first
+image as its only argument.
+
+```bash
+sbatch examples/oneRunImageOnly.sh /path/to/xtal/xtal_1_00001.cbf
+```
+
+It loads the same modules and then makes this call in the directory of the
+image.
+
+```bash
+"$AUTOXDS" xtal_1_00001.cbf
+```
+
+No option is passed, so `autoxds` and XDS choose the space group, the cell,
+and the resolution limit. The image name may be an absolute path or a path
+relative to the directory from which you submit the job. The output goes to
+`xtal_1_xds` beside the images, as above. Read the space group and the cell
+from the log files, and then repeat the run with `oneRunCL.sh` when you want
+to set them yourself. `LAST` works as it does for the other scripts.
 
 ### 2. Process one run of SAD data
 
@@ -834,7 +868,7 @@ The last line reports the totals, and the exit status is 0 only when every
 test passes.
 
 ```text
-301 passed, 0 failed
+317 passed, 0 failed
 ```
 
 The tests cover these behaviors.
@@ -849,7 +883,7 @@ The tests cover these behaviors.
 | Job submission      | The array specification, the `MAXPAR` limit, and the dependency of the merge job   |
 | `MERGE_EVERY` setting | The merge points, the final merge, the directory names, and the rejection of bad values |
 | XDS, Durin, and CCP4 modules | The default modules and their order, other versions, empty values, and a module that fails to load |
-| Single-run scripts  | Syntax of all six, the `autoxds` call, `LAST`, `-friedel false` for SAD, and the bad-argument checks |
+| Single-run scripts  | Syntax of all seven, the `autoxds` call, `LAST`, `-friedel false` for SAD, the call with the image name alone, and the bad-argument checks |
 | Structure solution  | The call to `solve_structure_lite`, the optional number of tries, and the skip when `autoxds` fails |
 | Resolution search   | The lists of limits for a count and for a size, the directory and file names, the table, and the suggested limit |
 | Selection of the limit | The rule for CC(1/2), I/sigma, and combined criteria, the spellings that are understood, failed tests, and the case where no test passes |
@@ -930,6 +964,7 @@ file for details.
 | 0.4.2   | Durin is loaded with module load durin/2026.08-GCCcore-14.3.0. Added DURIN_MODULE. | 2026 December 03 |
 | 0.5.0   | Added the dmin-select skill and oneRunDminSelect.sh, which choose the resolution limit from a search with the criteria of the user, read by a local model through Ollama. | 2026 December 03 |
 | 0.6.0   | Added mac/sbatch, a stand-in for sbatch on a computer without SLURM, defaults for macOS with autoxds4mac, the AUTOXDS_HOME setting, and docs/macos.md. Fixed the default path of the helper scripts in cumulativeNruns.sh. | 2026 December 03 |
+| 0.7.0   | Added examples/oneRunImageOnly.sh, which processes one run from the name of the first image alone. | 2026 December 04 |
 
 ## Sources of funding
 
